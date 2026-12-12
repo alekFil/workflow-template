@@ -64,7 +64,7 @@ your-project/
 │   ├── workflow.conf      ← profile, branch model, merge mode, paths
 │   ├── rules/             ← workflow, text and project rules (loaded automatically)
 │   ├── skills/<name>/     ← one SKILL.md per command
-│   └── scripts/workflow.sh ← task list, done list, ADR index, devmeta bootstrap
+│   └── scripts/workflow.sh ← task list, roadmap, done list, ADR index, devmeta bootstrap
 └── .context/
     ├── blueprint.md       ← how the system is built
     ├── tasks/             ← task cards; the plan of a task lives in its card
@@ -87,6 +87,7 @@ context; the code is cloned into `code/` and never receives workflow files.
 | --- | --- |
 | `/task` | Add a task card, or reject one with a reason |
 | `/next` | Suggest the next task card for discussion |
+| `/roadmap` | All cards by milestone with order and dependencies; groom the queue |
 | `/architect` | Discuss, check the product boundary, write the plan into the card |
 | `/record` | Record an ADR (4-point checklist gate) – only the owner starts it |
 | `/dev` | Implement the plan on `feature/<slug>` |

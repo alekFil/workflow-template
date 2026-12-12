@@ -30,6 +30,10 @@ the current card. If that section is empty – the implementation matches the pl
 Run `git status` in each repository. If both are clean – report: "Nothing to
 commit, working directory is clean."
 
+A card deleted outside `/close` (`/roadmap`: "Done") is a closed task: its commit
+carries the trailer `Closes-Task: <slug>`, and `Milestone: <value>` if the card had
+one.
+
 ### 3. Show the list of changes and ask for confirmation
 
 ```text

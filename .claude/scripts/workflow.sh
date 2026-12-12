@@ -4,6 +4,7 @@
 #   workflow.sh adr-index   regenerate <DECISIONS_DIR>/README.md from ADR frontmatter
 #   workflow.sh tasks       list open task cards (in-progress first, then by priority)
 #   workflow.sh tasks --all also list rejected cards
+#   workflow.sh roadmap     open task cards grouped by milestone, with dependencies
 #   workflow.sh done        list closed tasks from "Closes-Task:" commit trailers
 #   workflow.sh bootstrap   devmeta profiles: clone the code repository into
 #                           CODE_DIR, add the upstream remote, install the leak guard
@@ -43,6 +44,13 @@ field() {
         }' "$1"
 }
 
+cell() {
+    # A frontmatter value for a markdown table cell: "|" would end the cell.
+    local v
+    v=$(field "$1" "$2")
+    printf '%s' "${v//|/\\|}"
+}
+
 adr_index() {
     if [ "$DECISIONS_DIR" = "none" ]; then
         echo "Decisions are not kept in this project (DECISIONS_DIR=none)."
@@ -64,7 +72,7 @@ adr_index() {
     done
     for f in $(ls -r "$DECISIONS_DIR"/*.md 2>/dev/null | grep -v '/README\.md$' || true); do
         id=$(basename "$f" .md)
-        title=$(field "$f" title)
+        title=$(cell "$f" title)
         status=$(field "$f" status)
         date=$(field "$f" date)
         ref=$(field "$f" legacy-id)
@@ -117,17 +125,18 @@ adr_index() {
 }
 
 tasks() {
-    local all="${1:-}" f slug title status prio rows=""
+    local all="${1:-}" f slug title status prio rows="" t=$'\t'
     for f in "$TASKS_DIR"/*.md; do
         [ -e "$f" ] || continue
         slug=$(basename "$f" .md)
-        title=$(field "$f" title)
+        title=$(cell "$f" title)
         status=$(field "$f" status)
         prio=$(field "$f" priority)
+        # Rows are tab-separated: a title may contain "|".
         case "$status" in
-            in-progress) rows+="0|${prio:-9}|$status|$slug|$title"$'\n' ;;
-            next) rows+="1|${prio:-9}|$status|$slug|$title"$'\n' ;;
-            rejected) [ "$all" = "--all" ] && rows+="2|${prio:-9}|$status|$slug|$title"$'\n' ;;
+            in-progress) rows+="0$t${prio:-9}$t$status$t$slug$t$title"$'\n' ;;
+            next) rows+="1$t${prio:-9}$t$status$t$slug$t$title"$'\n' ;;
+            rejected) [ "$all" = "--all" ] && rows+="2$t${prio:-9}$t$status$t$slug$t$title"$'\n' ;;
         esac
     done
     if [ -z "$rows" ]; then
@@ -136,14 +145,47 @@ tasks() {
     fi
     echo "| Priority | Status | Task | Title |"
     echo "| --- | --- | --- | --- |"
-    printf "%s" "$rows" | sort -t'|' -k1,1n -k2,2n -k4,4 \
-        | awk -F'|' '{ printf "| %s | %s | %s | %s |\n", $2, $3, $4, $5 }'
+    printf "%s" "$rows" | sort -t"$t" -k1,1n -k2,2n -k4,4 \
+        | awk -F'\t' '{ printf "| %s | %s | %s | %s |\n", $2, $3, $4, $5 }'
+}
+
+roadmap() {
+    # Open cards grouped by the optional "milestone" field; cards without it go last.
+    # Milestones sort as versions (v2 before v10). Waiting cards show what they wait
+    # for and what the wait blocks.
+    local f slug title status prio ms rows="" t=$'\t'
+    for f in "$TASKS_DIR"/*.md; do
+        [ -e "$f" ] || continue
+        status=$(field "$f" status)
+        case "$status" in next | in-progress) ;; *) continue ;; esac
+        slug=$(basename "$f" .md)
+        title=$(cell "$f" title)
+        prio=$(field "$f" priority)
+        ms=$(field "$f" milestone)
+        # Rows are tab-separated: a title or a wait may contain "|".
+        rows+="$([ -n "$ms" ] && echo 0 || echo 1)$t$ms"
+        rows+="$t$([ "$status" = in-progress ] && echo 0 || echo 1)$t${prio:-9}"
+        rows+="$t$status$t$slug$t$title$t$(cell "$f" depends)$t$(cell "$f" waits)"
+        rows+="$t$(cell "$f" blocks)"$'\n'
+    done
+    if [ -z "$rows" ]; then
+        echo "No open tasks in $TASKS_DIR."
+        return 0
+    fi
+    printf "%s" "$rows" | sort -t"$t" -k1,1n -k2,2V -k3,3n -k4,4n -k6,6 | awk -F'\t' '
+        NR == 1 || $2 != ms {
+            ms = $2
+            printf "%s## %s\n\n", (NR > 1 ? "\n" : ""), (ms == "" ? "No milestone" : ms)
+            print "| Priority | Status | Task | Title | Depends | Waits | Blocks |"
+            print "| --- | --- | --- | --- | --- | --- | --- |"
+        }
+        { printf "| %s | %s | %s | %s | %s | %s | %s |\n", $4, $5, $6, $7, $8, $9, $10 }'
 }
 
 done_tasks() {
     # Closed tasks are recorded as "Closes-Task: <slug>" trailers in the commit that
-    # deletes the card (in the context repository).
-    git log --date=short --format='%h %ad %(trailers:key=Closes-Task,valueonly,separator=%x2C)' \
+    # deletes the card (in the context repository); "Milestone:" is optional.
+    git log --date=short --format='%h %ad %(trailers:key=Closes-Task,valueonly,separator=%x2C) %(trailers:key=Milestone,valueonly,separator=%x2C)' \
         | awk 'NF >= 3'
 }
 
@@ -206,10 +248,11 @@ HOOK
 case "${1:-}" in
     adr-index) adr_index ;;
     tasks) tasks "${2:-}" ;;
+    roadmap) roadmap ;;
     done) done_tasks ;;
     bootstrap) bootstrap ;;
     *)
-        sed -n '2,12p' "$SCRIPT" | sed 's/^# \{0,1\}//'
+        sed -n '2,13p' "$SCRIPT" | sed 's/^# \{0,1\}//'
         exit 1
         ;;
 esac

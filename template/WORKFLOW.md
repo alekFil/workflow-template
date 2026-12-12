@@ -46,6 +46,7 @@ run only when you type them; the rest Claude may also start on a matching reques
 | --- | --- |
 | `/task` | Add a task card to `.context/tasks/`, or reject one with a reason |
 | `/next` | Suggest the next task card and open it for discussion |
+| `/roadmap` | Show all cards by milestone with order and dependencies, groom the queue |
 | `/architect` | Discuss architecture → write the plan into the task card |
 | `/record` | Record an ADR in `docs/decisions/` – only you start it |
 | `/dev` | Implement the plan of the current card on its branch |
@@ -64,6 +65,7 @@ Helper script:
 
 ```bash
 .claude/scripts/workflow.sh tasks       # open task cards
+.claude/scripts/workflow.sh roadmap     # open task cards by milestone
 .claude/scripts/workflow.sh done        # closed tasks from git history
 .claude/scripts/workflow.sh adr-index   # regenerate docs/decisions/README.md
 .claude/scripts/workflow.sh bootstrap   # devmeta: clone code/, install the leak guard

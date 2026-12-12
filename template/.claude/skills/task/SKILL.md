@@ -19,7 +19,9 @@ $ARGUMENTS
 3. Ask for the priority if the owner did not give one; default – after the last
    open card.
 4. Write `<TASKS_DIR>/<slug>.md` with `status: next`, the title and a short
-   description: what and why. No plan – the plan comes from `/architect`.
+   description: what and why. No plan – the plan comes from `/architect`. Add the
+   roadmap fields (`milestone`, `depends`, `waits`, `blocks`) only when the owner
+   named them or they follow from the request; otherwise `/roadmap` sets them.
 5. Report the path. Do not commit (`.claude/rules/skill-boundaries.md`).
 
 ## Reject a card

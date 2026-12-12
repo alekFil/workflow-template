@@ -49,6 +49,17 @@ What and why, in a few sentences.
 - `status`: `next`, `in-progress` or `rejected`. Lower `priority` goes first.
 - `branch` (optional): the task branch when it is not `feature/<slug>`
   (`.claude/rules/branching.md`).
+- Optional roadmap fields, one line each (`/roadmap`, `workflow.sh roadmap`):
+  - `milestone` – the stage of the card: `v2`, `mvp`; a card without it has no
+    milestone;
+  - `depends` – slugs of cards that must close first, comma-separated;
+  - `waits` – an external event the card waits for: "the customer's answer";
+  - `blocks` – what the wait holds: work, a run, a delivery, or "nothing"; set
+    together with `waits`.
+
+  The direction of each milestone (two or three lines) lives in `<PRODUCT_FILE>`,
+  section `## Milestones`. There is no roadmap file: the roadmap is generated from
+  cards.
 - `/architect` adds the `## Plan` section to the card and sets `in-progress`.
 - `/close` deletes the card of a finished task. The deleting commit carries the
   trailer `Closes-Task: <slug>`, so the history of done tasks is

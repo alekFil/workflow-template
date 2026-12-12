@@ -39,7 +39,7 @@ differ from it.
 What depends on what – implemented components only.
 
 ## Tasks
-Open cards: output of `.claude/scripts/workflow.sh tasks`.
+Open cards by milestone: output of `.claude/scripts/workflow.sh roadmap`.
 Recently closed: last 10 lines of `.claude/scripts/workflow.sh done`.
 
 ## Questions and uncertainties

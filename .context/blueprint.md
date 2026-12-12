@@ -49,9 +49,9 @@
   **/*.md`), `technical-text-style`, пример `no-dead-code`.
 - `.claude/skills/`: `architect`, `next`, `task`, `record`, `dev`, `go`, `polish`
   (с `rules-format.md`), `commit`, `close`, `report`, `sync`, `summary`, `retro`,
-  `organize`, `writing-style`. У скиллов, меняющих git или решения, и у
+  `roadmap`, `organize`, `writing-style`. У скиллов, меняющих git или решения, и у
   переключателей режимов – `disable-model-invocation: true`.
-- `.claude/scripts/workflow.sh` – `tasks`, `done`, `adr-index`, `bootstrap`.
+- `.claude/scripts/workflow.sh` – `tasks`, `roadmap`, `done`, `adr-index`, `bootstrap`.
 - `.context/blueprint.md` – заготовка устройства; `tasks/`, `discussions/`,
   `history/`, `notes/` – пустые.
 - `.gitignore` – `notes/`, `status.md`, локальные настройки.
@@ -105,6 +105,6 @@
 .claude/rules/branching.md → architect, dev, polish, close, go, summary
 .claude/rules/profiles.md → commit, close, dev, record
 workflow.sh adr-index → docs/decisions/README.md
-workflow.sh tasks / done → next, task, report, retro
+workflow.sh tasks / roadmap / done → next, task, roadmap, report, retro
 scripts/install.sh → template/, workflow.sh bootstrap
 ```
