@@ -42,24 +42,24 @@ Also worth setting up early:
 Type `/command` in the Claude Code prompt. Skills that change git state or decisions
 run only when you type them; the rest Claude may also start on a matching request.
 
-| Command | What happens |
-| --- | --- |
-| `/task` | Add a task card to `.context/tasks/`, or reject one with a reason |
-| `/next` | Suggest the next task card and open it for discussion |
-| `/roadmap` | Show all cards by milestone with order and dependencies, groom the queue |
-| `/architect` | Discuss architecture → write the plan into the task card |
-| `/record` | Record an ADR in `docs/decisions/` – only you start it |
-| `/dev` | Implement the plan of the current card on its branch |
-| `/go` | After the discussion: plan, code, polish, verify, commit, close – without stops |
-| `/polish` | Clean up generated code – built-in `simplify` + rules from `.claude/rules/` |
-| `/commit` | Show diff → wait for confirmation → commit |
-| `/close` | Delete the card, then merge the branch or open a pull request |
-| `/report` | Write `.context/status.md` (not committed) |
-| `/sync` | Compare code with documentation, suggest edits |
-| `/summary` | After a task or release: report, sync, commit, close – without stops |
-| `/retro` | Analyze history → write a retro → propose task cards and ADR candidates |
-| `/organize` | Discuss and edit the workflow itself: skills, rules, `CLAUDE.md` |
-| `/writing-style` | Russian prose style – only when you ask for it |
+| Command | Arguments | What happens |
+| --- | --- | --- |
+| `/task` | `[title]` or `reject <slug> <reason>` | Add a task card to `.context/tasks/`, or reject one with a reason |
+| `/next` | `[head N]` or `[slug]` | Suggest the next task card and open it for discussion |
+| `/roadmap` | `[note]` | Show all cards by milestone with order and dependencies, groom the queue |
+| `/architect` | `[topic]` | Discuss architecture → write the plan into the task card |
+| `/record` | `[decision]` | Record an ADR in `docs/decisions/` – only you start it |
+| `/dev` | `[note]` | Implement the plan of the current card on its branch |
+| `/go` | `[task]` or `next N` | After the discussion: plan, code, polish, verify, commit, close – without stops |
+| `/polish` | `[path]`, `--staged` or `--all` | Clean up generated code – built-in `simplify` + rules from `.claude/rules/` |
+| `/commit` | `[--force] [what to include]` | Show diff → wait for confirmation (`--force` – no wait) → commit |
+| `/close` | `[--force]` | Delete the card, then merge the branch or open a pull request |
+| `/report` |  | Write `.context/status.md` (not committed) |
+| `/sync` |  | Compare code with documentation, suggest edits |
+| `/summary` | `[note]` | After a task or release: report, sync, commit, close – without stops |
+| `/retro` |  | Analyze history → write a retro → propose task cards and ADR candidates |
+| `/organize` |  | Discuss and edit the workflow itself: skills, rules, `CLAUDE.md` |
+| `/writing-style` |  | Russian prose style – only when you ask for it |
 
 Helper script:
 

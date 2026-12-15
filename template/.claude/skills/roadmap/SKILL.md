@@ -2,6 +2,7 @@
 name: roadmap
 description: "Show the whole queue of task cards by milestone with dependencies and order, and groom it with the owner card by card. Only on the owner's explicit /roadmap."
 disable-model-invocation: true
+argument-hint: "[note]"
 ---
 
 # /roadmap

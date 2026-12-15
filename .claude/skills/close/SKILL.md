@@ -2,6 +2,7 @@
 name: close
 description: "Close the current task: delete its card with a Closes-Task commit, then merge the branch locally or push it and open a pull request, as the branch rules say. Only on the owner's explicit /close."
 disable-model-invocation: true
+argument-hint: "[--force]"
 ---
 
 # Close task
@@ -12,6 +13,11 @@ Missing keys mean `BRANCH_MODEL=trunk`, `MERGE_MODE=local`.
 
 The **code repository** is `CODE_DIR`; run its git commands as `git -C <CODE_DIR>`.
 The **context repository** is the root. With `CODE_DIR=.` they are the same.
+
+## Arguments
+
+`/close` has no confirmation step. `--force` is accepted and changes nothing: the
+stops below still apply (uncommitted changes, a rebase conflict, a rejected push).
 
 ## Algorithm
 
@@ -61,7 +67,7 @@ If the card has `milestone`, every commit with `Closes-Task:` in this skill adds
 the trailer `Milestone: <value>` after it in the same paragraph, so
 `workflow.sh done` shows the stage.
 
-If the card was never created – skip this step silently. Before deleting, move any
+If the card was never created or is already deleted – skip this step silently. Before deleting, move any
 open `## ADR candidates` into the report (step 6): the owner decides on them.
 
 ### 4. Update the branch

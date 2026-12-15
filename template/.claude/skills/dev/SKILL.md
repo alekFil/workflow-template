@@ -2,12 +2,18 @@
 name: dev
 description: "Developer mode: implement the plan of the current task card on its feature branch, with tests, then report. Use when the owner types /dev."
 disable-model-invocation: true
+argument-hint: "[note]"
 ---
 
 # /dev
 
 Switch to **Developer mode**. Settings – `.claude/workflow.conf`, current task and
 card format – `.claude/rules/artifacts.md`, branches – `.claude/rules/branching.md`.
+
+$ARGUMENTS
+
+The text after `/dev` is the owner's note to the plan: a slug of another card, a
+part of the plan to do first, a clarification. It does not widen the plan scope.
 
 In this mode:
 

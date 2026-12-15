@@ -2,11 +2,18 @@
 name: commit
 description: "Commit changes: show the diff, wait for confirmation, split by type, add the task trailer. Only on the owner's explicit /commit."
 disable-model-invocation: true
+argument-hint: "[--force] [what to include]"
 ---
 
 # Commit changes
 
 Settings – `.claude/workflow.conf`, current task – `.claude/rules/artifacts.md`.
+
+## Arguments
+
+- `--force` – skip the confirmation of step 3: commit at once. The list of step 3 is
+  still printed, in the report. `--force` never bypasses hooks or checks.
+- Other text – what to include or leave out, in the owner's words.
 
 ## Two repositories
 
@@ -35,6 +42,8 @@ carries the trailer `Closes-Task: <slug>`, and `Milestone: <value>` if the card 
 one.
 
 ### 3. Show the list of changes and ask for confirmation
+
+With `--force` – print the list and go on to step 4 without waiting.
 
 ```text
 Will commit (code):
@@ -102,4 +111,4 @@ After creating or modifying files within a task, offer:
 ## Constraints
 
 - Do not `git push` unless the branch rules allow it (`.claude/rules/branching.md`)
-- Always wait for confirmation before committing
+- Wait for confirmation before committing, unless the owner passed `--force`

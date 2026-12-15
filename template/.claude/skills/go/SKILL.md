@@ -2,7 +2,7 @@
 name: go
 description: "Run a discussed task end to end without stopping: plan, implement, polish, verify, commit, close. Only on the owner's explicit /go."
 disable-model-invocation: true
-argument-hint: "[task]"
+argument-hint: "[task | next N]"
 ---
 
 # /go
@@ -19,6 +19,36 @@ $ARGUMENTS
 
 Settings – `.claude/workflow.conf`; cards – `.claude/rules/artifacts.md`; branches –
 `.claude/rules/branching.md`.
+
+## Arguments
+
+- `<slug>` or a phrase – the task to run; none – the current task card.
+- `next N` – a chain of the first N open cards, see «Chain» below.
+
+## Chain – `next N`
+
+1. **Pick.** Take open cards from `.claude/scripts/workflow.sh roadmap` in order of
+   `depends`, then `priority`. Skip cards of a milestone the owner postponed
+   (`PRODUCT_FILE`, section `## Этапы`), cards with `waits`, cards whose `depends`
+   is outside the chain and still open, and cards whose work belongs to the owner
+   (another machine, consoles, production servers). A card the owner names in the
+   arguments is taken even if a rule above skips it. Print the chosen list and the
+   skipped cards with the reason, then start without waiting.
+2. **One branch.** The branch is `feature/<slug of the first card>`. Each card runs
+   steps 3–7 of the algorithm on it: its plan, code, polish, checks and commits with
+   its own `Task:` trailer. A finished card is deleted at once by its own commit
+   `chore: close task <slug>` with `Closes-Task:` (and `Milestone:`).
+3. **Stops.** A hard stop on a card ends the chain there: the finished cards stay on
+   the branch, the stopped card keeps its card and status. Then run step 8 for what
+   is done.
+4. **Close.** Step 8 once for the whole branch. The cards are already deleted, so
+   `/close` skips its card step. A pull request title is the title of the first card
+   plus `+ N more`.
+5. **Report.** One section per card: what was done, «Решил без вас», ADR
+   candidates; then the skipped cards and where the chain stopped.
+
+A card that was never discussed gets more decisions by the rule below. Say in the
+report which cards went without a discussion.
 
 ## Algorithm
 
