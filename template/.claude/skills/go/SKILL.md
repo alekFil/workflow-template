@@ -7,13 +7,13 @@ argument-hint: "[task | next N]"
 
 # /go
 
-Run the whole task end to end without stopping: plan → implement → polish → verify →
-commit → close.
+Run the whole task end to end without stopping: plan → check the plan → implement →
+polish → verify with code review → commit → close.
 
-`/go` is the owner's explicit permission to chain `/commit`, `/dev`, `/polish`,
-`/commit` and `/close` in one run (`.claude/rules/skill-boundaries.md`). Decisions are
-taken in the discussion before `/go`; the owner waits for the finished result, not
-for questions.
+`/go` is the owner's explicit permission to chain `/check-plan`, `/commit`, `/dev`,
+`/polish`, `/code-review`, `/commit` and `/close` in one run
+(`.claude/rules/skill-boundaries.md`). Decisions are taken in the discussion before
+`/go`; the owner waits for the finished result, not for questions.
 
 $ARGUMENTS
 
@@ -58,8 +58,10 @@ report which cards went without a discussion.
    (`feature/<slug>`, `hotfix/<slug>` or the card's `branch:`) – create
    `feature/<slug>` from the integration branch (`.claude/rules/branching.md`).
 3. **Plan.** If the card has no `## Plan`, write it from the discussion in the
-   Architect format (`.claude/skills/architect/SKILL.md`), set `status: in-progress`
-   and commit it: `docs: plan <slug>`.
+   Architect format (`.claude/skills/architect/SKILL.md`) and set
+   `status: in-progress`. Then run `.claude/skills/check-plan/SKILL.md` on the card,
+   also when the plan came from `/architect`: confirmed findings change the plan at
+   once. Commit the plan with the fixes: `docs: plan <slug>`.
 4. **Implement.** Follow `.claude/skills/dev/SKILL.md` with two exceptions: the
    decision rule below replaces "stop and ask", and after implementation go on to
    step 5 instead of reporting. Write tests for new code.
@@ -69,6 +71,10 @@ report which cards went without a discussion.
    project checks for the touched parts (`CLAUDE.md` → Environment and commands:
    tests, linters, type checks). Fix failures and rerun until green. Items that need
    the owner or an external environment – list them as not run, with the reason.
+   Then run the built-in `/code-review` at level `medium` with `--fix` on the
+   uncommitted diff of the card. Check each applied fix, revert a wrong one, and
+   rerun the checks of the touched parts until green. Bugs it finds outside the
+   card's diff go into the report, not into the code.
 7. **Commit.** Follow `.claude/skills/commit/SKILL.md` without the confirmation
    steps: split by type, trailers and `Why:` as usual.
 8. **Close.** Run `.claude/skills/close/SKILL.md`. In `MERGE_MODE=pr` the run ends

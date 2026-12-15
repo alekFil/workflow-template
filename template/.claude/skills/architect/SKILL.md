@@ -91,7 +91,9 @@ Edit:
 
 Remind the owner, as text only:
 
-> Plan written to `<card>`. Run `/commit` before `/dev` so the plan travels with the
-> branch – reviewers see it alongside the implementation.
+> Plan written to `<card>`. Run `/check-plan` for a second opinion, then `/commit`
+> before `/dev` so the plan travels with the branch – reviewers see it alongside the
+> implementation.
 
-Do not invoke `/commit` automatically (`.claude/rules/skill-boundaries.md`).
+Do not invoke `/check-plan` or `/commit` automatically
+(`.claude/rules/skill-boundaries.md`).

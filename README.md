@@ -89,9 +89,10 @@ context; the code is cloned into `code/` and never receives workflow files.
 | `/next` | Suggest the next task card for discussion |
 | `/roadmap` | All cards by milestone with order and dependencies; groom the queue |
 | `/architect` | Discuss, check the product boundary, write the plan into the card |
+| `/check-plan` | A fresh agent rechecks the plan of a card; Claude verifies each finding |
 | `/record` | Record an ADR (4-point checklist gate) – only the owner starts it |
 | `/dev` | Implement the plan on `feature/<slug>` |
-| `/go` | After the discussion: plan, code, polish, verify, commit, close – no stops |
+| `/go` | After the discussion: plan, `/check-plan`, code, polish, `/code-review`, commit, close – no stops |
 | `/polish` | Clean up generated code – built-in `simplify` + `.claude/rules/` |
 | `/commit` | Show diff → confirm → commit |
 | `/close` | Delete the card → merge the branch or open a pull request |

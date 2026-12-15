@@ -79,7 +79,7 @@
 ### 3.1 Задача
 
 ```text
-/next или /task → /architect (план в карточке на feature/<slug>) → /commit
+/next или /task → /architect (план в карточке на feature/<slug>) → /check-plan → /commit
 → /dev → /commit → /close (Closes-Task, merge или pull request)
 короткий путь: /go
 ```

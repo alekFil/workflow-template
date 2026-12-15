@@ -19,9 +19,9 @@ owner starts them.
 
 ## Exceptions
 
-- **`/go`** – the owner's explicit permission to chain `/commit` → `/dev` →
-  `/polish` → `/commit` → `/close` in one run. Its hard stops (owner-only steps,
-  conflicts with ADRs, failing checks) still apply.
+- **`/go`** – the owner's explicit permission to chain `/check-plan` → `/commit` →
+  `/dev` → `/polish` → `/code-review` → `/commit` → `/close` in one run. Its hard
+  stops (owner-only steps, conflicts with ADRs, failing checks) still apply.
 - **`/summary`** – the owner's explicit permission to chain `/report` → `/sync`
   (recommended edits applied without the agreement step) → `/commit` → `/close` in
   one run. Same hard stops as `/go`.

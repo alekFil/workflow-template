@@ -48,9 +48,10 @@ run only when you type them; the rest Claude may also start on a matching reques
 | `/next` | `[head N]` or `[slug]` | Suggest the next task card and open it for discussion |
 | `/roadmap` | `[note]` | Show all cards by milestone with order and dependencies, groom the queue |
 | `/architect` | `[topic]` | Discuss architecture → write the plan into the task card |
+| `/check-plan` | `[slug]` | A fresh agent rechecks the plan of a card; Claude verifies each finding |
 | `/record` | `[decision]` | Record an ADR in `docs/decisions/` – only you start it |
 | `/dev` | `[note]` | Implement the plan of the current card on its branch |
-| `/go` | `[task]` or `next N` | After the discussion: plan, code, polish, verify, commit, close – without stops |
+| `/go` | `[task]` or `next N` | After the discussion: plan, `/check-plan`, code, polish, verify with `/code-review`, commit, close – without stops |
 | `/polish` | `[path]`, `--staged` or `--all` | Clean up generated code – built-in `simplify` + rules from `.claude/rules/` |
 | `/commit` | `[--force] [what to include]` | Show diff → wait for confirmation (`--force` – no wait) → commit |
 | `/close` | `[--force]` | Delete the card, then merge the branch or open a pull request |
@@ -101,12 +102,14 @@ Claude never pushes `main`, `dev` or tags and never merges `dev` → `main`.
    → /architect
    Claude asks questions, checks the product boundary, writes ## Plan into the card.
    Decisions worth an ADR are listed as candidates – record them with /record.
+   → /check-plan      (optional) a fresh agent rechecks the plan, you agree on fixes
 
 2a. Shortcut – everything is discussed
    → /go
-   Plan, code, /polish, verification, commits, /close – without stops. Stops only
-   for your steps (push, release), a conflict with an ADR or non-goal, or a check
-   it cannot fix. Its own decisions are listed under "Decided without you".
+   Plan, /check-plan, code, /polish, verification with /code-review, commits,
+   /close – without stops. Stops only for your steps (push, release), a conflict
+   with an ADR or non-goal, or a check it cannot fix. Its own decisions are listed
+   under "Decided without you".
 
 3. Implement
    → /dev             Claude implements the plan on feature/<slug>, with tests
