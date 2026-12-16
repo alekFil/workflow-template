@@ -29,7 +29,7 @@ Settings – `.claude/workflow.conf`; cards – `.claude/rules/artifacts.md`; br
 
 1. **Pick.** Take open cards from `.claude/scripts/workflow.sh roadmap` in order of
    `depends`, then `priority`. Skip cards of a milestone the owner postponed
-   (`PRODUCT_FILE`, section `## Этапы`), cards with `waits`, cards whose `depends`
+   (`PRODUCT_FILE`, section `## Milestones`), cards with `waits`, cards whose `depends`
    is outside the chain and still open, and cards whose work belongs to the owner
    (another machine, consoles, production servers). A card the owner names in the
    arguments is taken even if a rule above skips it. Print the chosen list and the
