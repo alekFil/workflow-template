@@ -98,6 +98,44 @@ open the pull request by a link from Claude.
 With `pr`, Claude does not commit to `main` or `dev`: `/commit` creates a task branch.
 Claude never pushes `main`, `dev` or tags and never merges `dev` → `main`.
 
+## Runner
+
+The runner does one task card without you: it runs `/go` in a sandbox, checks the
+result and brings back the branch `feature/<slug>`. With `MERGE_MODE=pr` it also opens
+a pull request. It never merges.
+
+```bash
+python3 .claude/scripts/runner.py <slug>
+```
+
+You can also ask Claude to start it for a task you name. It needs Python 3.9 or newer,
+`PROFILE=project` and the workflow files in git.
+
+Before the run:
+
+1. Set `RUNNER_CHECK` in `.claude/workflow.conf`, for example `'pytest -q'`, and commit
+   it. Or write `.context/tasks/<slug>.accept.sh`, a script that fails now and passes
+   when the task is done. Ask Claude to write it and to list the checks in plain words.
+2. Switch to `main` or `dev`. A branch `feature/<slug>` may exist if it holds only the
+   card with its plan.
+
+The result is JSON: `status`, `pull_request`, `report` of the agent and `next`, the
+command that finishes the task after the merge.
+
+| Status | Meaning |
+| --- | --- |
+| `finished` | The task is done and the checks pass |
+| `check-failed` | The agent finished, but a check fails |
+| `stopped` | The agent or you stopped the run |
+| `timeout` | No result within `RUNNER_TIMEOUT` minutes |
+| `limit` | The subscription limit is used up |
+| `error` | The run could not start or deliver, see `reason` |
+
+Logs are in `~/.cache/workflow-runner/`. After a failure the sandbox stays there too.
+
+The sandbox is a separate clone, not an isolated machine: the agent works as your user.
+The run uses your Claude subscription and refuses to start with `ANTHROPIC_API_KEY`.
+
 ## Typical workday
 
 ```text
