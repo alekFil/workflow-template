@@ -239,8 +239,14 @@ for item in "$TEMPLATE_DIR"/* "$TEMPLATE_DIR"/.[!.]*; do
     cp -a "$item" .
 done
 if [ -d "$TEMPLATE_DIR/docs" ]; then
-    mkdir -p docs
-    cp -Rn "$TEMPLATE_DIR/docs/." docs/
+    # Explicit check instead of "cp -n": its behavior differs between cp versions.
+    # -L also keeps a broken symlink, which -e reports as missing.
+    while IFS= read -r -d '' src; do
+        dst="docs/${src#"$TEMPLATE_DIR/docs/"}"
+        if [ -e "$dst" ] || [ -L "$dst" ]; then continue; fi
+        mkdir -p "$(dirname "$dst")"
+        cp "$src" "$dst"
+    done < <(find "$TEMPLATE_DIR/docs" -type f -print0)
 fi
 
 # Process .gitignore: append the template lines inside markers, so uninstall.sh can
@@ -269,9 +275,11 @@ sed_inplace() {
     done
 }
 echo "Filling placeholders..."
+# -f skips broken symlinks: sed fails on them.
 MD_FILES=()
-while IFS= read -r -d '' f; do MD_FILES+=("$f"); done \
-    < <(find . -name "*.md" -not -path "./.git/*" -not -path "./code/*" -print0)
+while IFS= read -r -d '' f; do
+    if [ -f "$f" ]; then MD_FILES+=("$f"); fi
+done < <(find . -name "*.md" -not -path "./.git/*" -not -path "./code/*" -print0)
 sed_inplace "s|{PROJECT_NAME}|$(sed_escape "$PROJECT_NAME")|g" "${MD_FILES[@]}"
 sed_inplace "s|{COMMUNICATION_LANGUAGE}|$(sed_escape "$COMM_LANG")|g" "${MD_FILES[@]}"
 sed_inplace "s|{CONTEXT_LANGUAGE}|$(sed_escape "$CONTEXT_LANG")|g" "${MD_FILES[@]}"
