@@ -51,7 +51,8 @@
   `polish` (с `rules-format.md`), `commit`, `close`, `report`, `sync`, `summary`, `retro`,
   `roadmap`, `organize`, `writing-style`. У скиллов, меняющих git или решения, и у
   переключателей режимов – `disable-model-invocation: true`.
-- `.claude/scripts/workflow.sh` – `tasks`, `roadmap`, `done`, `adr-index`, `bootstrap`.
+- `.claude/scripts/workflow.sh` – `tasks`, `roadmap`, `done`, `adr-index`, `bootstrap`;
+  для pull request – `hosting`, `merge-state`, `watch-merge`, `finish-merge`.
 - `.context/blueprint.md` – заготовка устройства; `tasks/`, `discussions/`,
   `history/`, `notes/` – пустые.
 - `.gitignore` – `notes/`, `status.md`, локальные настройки.

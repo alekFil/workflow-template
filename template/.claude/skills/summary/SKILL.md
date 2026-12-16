@@ -42,8 +42,9 @@ Settings – `.claude/workflow.conf`; classes of shared text –
 6. **Commit.** Follow `.claude/skills/commit/SKILL.md` without the confirmation
    steps. Type `docs:`, a short `Why:` when the reason is not obvious.
 7. **Close.** With `CODE_DIR=.` – merge the summary branch as
-   `.claude/skills/close/SKILL.md` step 4–5 describe (there is no task card). No
-   push beyond what `MERGE_MODE=pr` allows.
+   `.claude/skills/close/SKILL.md` steps 4–5 describe (there is no task card). No
+   push beyond what `MERGE_MODE=pr` allows. In that mode start the watcher (step 6)
+   and finish pass 2 (step 7) on `MERGED`.
 8. **Report** (format below).
 
 ## Decision rule
