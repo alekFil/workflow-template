@@ -26,8 +26,8 @@
 - `docs/product.md` – назначение шаблона, принципы, non-goals.
 - `docs/decisions/` – ADR по файлу на решение и сгенерированный `README.md`.
   Решения до 2026-11-26 несут `legacy-id: ADR-NNN`.
-- `.claude/workflow.conf` – `PROFILE=project`, `BRANCH_MODEL=dev`,
-  `MERGE_MODE=local`.
+- `.claude/workflow.conf` – `PROFILE=project`, `BRANCH_MODEL=trunk`,
+  `MERGE_MODE=pr`.
 - `.claude/rules/` – правила workflow и текста; плюс `no-placeholder-leaks.md`.
 - `.claude/skills/<name>/SKILL.md` – 15 скиллов, копии шаблонных, кроме `organize`.
 - `.claude/scripts/workflow.sh` – копия шаблонного скрипта.
@@ -86,8 +86,9 @@
 
 ### 3.2 Мейнтейнинг шаблона
 
-Изменение затрагивает оба слоя в одной задаче. Ветка `dev` – канал разработки,
-`main` – стабильная версия для установки. Тег `v1` – workflow до редизайна 2026-11.
+Изменение затрагивает оба слоя в одной задаче. Ветка задачи идет в `main` через pull
+request. Установщик берет шаблон из `main`, поэтому каждое слияние – выпуск.
+Тег `v1` – workflow до редизайна 2026-11.
 
 ### 3.3 Синхронизация улучшений из рабочих проектов
 

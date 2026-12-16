@@ -46,7 +46,7 @@ First command inside CC:
 Read CLAUDE.md and help me fill in the remaining placeholders.
 ```
 
-Full details, other versions (`WT_REF=dev`, `WT_REF=v1`) and local installs – in
+Full details, other versions (`WT_REF`) and local installs – in
 [SETUP.md](SETUP.md).
 
 ---

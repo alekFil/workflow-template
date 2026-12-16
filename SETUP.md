@@ -40,11 +40,9 @@ By default the template comes from `main`. `WT_REF` selects another branch or ta
 `WT_SOURCE` installs from a local clone without downloading:
 
 ```bash
-# development version from dev (take install.sh from the same branch)
-curl -fsSL https://raw.githubusercontent.com/alekFil/workflow-template/dev/scripts/install.sh | WT_REF=dev bash
-
-# the workflow before the 2026-11 redesign
-curl -fsSL https://raw.githubusercontent.com/alekFil/workflow-template/main/scripts/install.sh | WT_REF=v1 bash
+# from another branch or tag (take install.sh from the same ref)
+REF=feature/my-task
+curl -fsSL "https://raw.githubusercontent.com/alekFil/workflow-template/$REF/scripts/install.sh" | WT_REF="$REF" bash
 
 # from a local clone, e.g. to test changes before push
 WT_SOURCE=~/projects/workflow-template bash ~/projects/workflow-template/scripts/install.sh

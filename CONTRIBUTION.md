@@ -23,7 +23,9 @@ Two independent layers:
 2. `/architect` – design, write the plan into the task card
 3. `/dev` – implement the plan
 4. `/commit` – commit changes
-5. `/close` – merge into `dev`
+5. `/close` – push the task branch and open a pull request into `main`
+6. The owner merges the pull request. Every merge into `main` is a release:
+   `install.sh` takes the template from `main`
 
 ---
 

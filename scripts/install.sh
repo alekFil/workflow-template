@@ -4,7 +4,7 @@ set -e
 REPO="https://github.com/alekFil/workflow-template"
 # Template source: a branch or tag of $REPO (WT_REF), or a local clone (WT_SOURCE).
 # Examples:
-#   curl -fsSL .../dev/scripts/install.sh | WT_REF=dev bash
+#   curl -fsSL .../<ref>/scripts/install.sh | WT_REF=<ref> bash
 #   WT_SOURCE=~/projects/workflow-template bash ~/projects/workflow-template/scripts/install.sh
 WT_REF="${WT_REF:-main}"
 WT_SOURCE="${WT_SOURCE:-}"
