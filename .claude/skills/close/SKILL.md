@@ -1,6 +1,6 @@
 ---
 name: close
-description: "Close the current task: delete its card with a Closes-Task commit, then merge the branch locally or push it and open a pull request, as the branch rules say. Only on the owner's explicit /close."
+description: "Close the current task: delete its card with a Closes-Task commit, then merge the branch locally, or push it, open a pull request and finish after the merge, as the branch rules say. Only on the owner's explicit /close."
 disable-model-invocation: true
 argument-hint: "[--force]"
 ---
@@ -13,6 +13,16 @@ Missing keys mean `BRANCH_MODEL=trunk`, `MERGE_MODE=local`.
 
 The **code repository** is `CODE_DIR`; run its git commands as `git -C <CODE_DIR>`.
 The **context repository** is the root. With `CODE_DIR=.` they are the same.
+
+In `MERGE_MODE=pr` the command has two passes:
+
+- **Pass 1** – steps 2–6: delete the card, push the branch, open the pull request,
+  start the watcher.
+- **Pass 2** – step 7: after the merge, update the target and delete the local
+  branch. The watcher starts it; if the session ended earlier, the owner repeats
+  `/close` on the task branch.
+
+"Pull request" also means a GitLab merge request.
 
 ## Arguments
 
@@ -36,6 +46,18 @@ git -C <CODE_DIR> branch --show-current
 - Any other branch – report: "Cannot close – not on a task branch." Stop.
 
 The card is the current task card (`.claude/rules/artifacts.md`).
+
+In `MERGE_MODE=pr` choose the pass:
+
+```bash
+.claude/scripts/workflow.sh merge-state <branch> <target>
+```
+
+- `NEW` or `OPEN` – pass 1, go on to step 2.
+- `MERGED` – pass 2, go to step 7.
+- `CLOSED` – the remote branch is gone and its commits are not in the target. Report
+  it with `git -C <CODE_DIR> cherry -v <remote>/<target> <branch>` and stop.
+- An error – the remote does not answer. Report and stop.
 
 ### 2. Nothing left to commit
 
@@ -101,23 +123,43 @@ git -C <CODE_DIR> branch -d <branch>
 **`MERGE_MODE=pr`:** push only the task branch, never `main` or `dev`, and open a
 pull request. People merge it on the hosting.
 
+`.claude/scripts/workflow.sh hosting` prints the hosting: `HOSTING` from
+`.claude/workflow.conf`, or the address of `origin` when the key is empty. The title is
+the card `title`; without a card – the subject of the oldest commit of the branch.
+
+`gitlab` – the push itself opens the merge request, no CLI is needed. Option values
+have no line breaks:
+
 ```bash
-git -C <CODE_DIR> push -u --force-with-lease origin <branch>
-gh pr create --base <target> --head <branch> --fill
+git -C <CODE_DIR> push -u --force-with-lease origin <branch> \
+  -o merge_request.create \
+  -o merge_request.target=<target> \
+  -o merge_request.remove_source_branch \
+  -o merge_request.title="<title>"
 ```
 
-`--force-with-lease` matters on a repeated `/close` after review changes: the branch
-was rebased and must replace its pushed version. If the pull request already exists,
-`gh pr create` fails – report its URL (`gh pr view --json url`) instead.
+`github` or `other` – push, then open the pull request:
 
+```bash
+git -C <CODE_DIR> push -u --force-with-lease origin <branch>
+gh pr create --base <target> --head <branch> --title "<title>" --body "<summary>"
+```
+
+- `gh` is optional and only for `github`. If it is missing or not logged in, or the
+  hosting is `other`, give the owner the creation link from the push output. For
+  GitHub the link is
+  `https://github.com/<owner>/<repo>/compare/<target>...<branch>?expand=1`.
+- `--force-with-lease` matters on a repeated pass 1 after review changes: the branch
+  was rebased and must replace its pushed version. The open pull request is updated;
+  do not create a second one, report its link.
+- If the lease rejects the push, `origin` has commits that are not here. Stop and
+  report.
 - Contribution profile: the pull request goes to the upstream repository:
   `gh pr create --repo <UPSTREAM_REPO> --base <UPSTREAM_BRANCH>
   --head <fork owner>:<branch>`.
   Title and body follow the upstream `CONTRIBUTING`; no workflow references.
-- No `gh` – print the compare URL of the hosting instead.
-- Keep the local branch: after the merge on the hosting, the owner runs
-  `git -C <CODE_DIR> checkout <target> && git -C <CODE_DIR> pull --ff-only` and
-  deletes it.
+  Without `gh`, and for a fork on GitLab, push without options and give the link.
+- Keep the local branch: pass 2 deletes it.
 
 ### 6. Report
 
@@ -127,6 +169,23 @@ Task closed: <slug>
   Card: deleted, Closes-Task commit <hash>
   ADR candidates: <list or "none"> – record with /record if needed
 ```
+
+In `MERGE_MODE=pr` the link to the pull request (or to its creation) is mandatory.
+In the same response start the watcher – Bash with `run_in_background`:
+
+```bash
+.claude/scripts/workflow.sh watch-merge <branch> <target>
+```
+
+It asks the remote every 15 seconds with plain git and exits with `MERGED` or
+`CLOSED`. Tell the owner that `/close` finishes by itself after the merge while this
+session is open.
+
+- `MERGED` – run step 7 right away, without waiting for the owner.
+- `CLOSED` – report that the branch was deleted without a merge, and wait.
+
+Contribution profile: do not start the watcher, an upstream review can take weeks. The
+owner repeats `/close` after the merge.
 
 Dev model, `hotfix/*` merged into `main` locally: rebase `dev` onto `main`, then
 delete the card on `dev` (with `CODE_DIR=.`), because the card was committed there:
@@ -140,8 +199,24 @@ git commit -m "chore: close task <slug>" -m "Closes-Task: <slug>"
 Rebasing `dev` is allowed here only in `MERGE_MODE=local` and only when `dev` is not
 pushed ahead of the remote; otherwise report the two commands to the owner.
 
+### 7. Pass 2 – finish after the merge
+
+```bash
+.claude/scripts/workflow.sh finish-merge <branch> <target>
+```
+
+The command checks the merge again, updates the local target by fast-forward and
+deletes the local task branch. If another branch is checked out, it stays checked out.
+If the command refuses (uncommitted changes, commits in the local target that are not
+on the remote) – report its output and stop. Never reset the target.
+
+```text
+Merged: <branch> → <target>, local branch deleted.
+```
+
 ## Constraints
 
 - Push only in `MERGE_MODE=pr`, only the task branch
+- Never merge the pull request and never enable auto-merge: the owner does it
 - Never merge `dev` → `main`: that is a release decision of the owner
 - Never push the context repository: the owner does it

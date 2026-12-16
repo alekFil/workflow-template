@@ -8,6 +8,13 @@
 #   workflow.sh done        list closed tasks from "Closes-Task:" commit trailers
 #   workflow.sh bootstrap   devmeta profiles: clone the code repository into
 #                           CODE_DIR, add the upstream remote, install the leak guard
+#   workflow.sh hosting     where pull requests live: github, gitlab or other
+#   workflow.sh merge-state <branch> <target>
+#                           NEW, OPEN, MERGED or CLOSED (plain git, no gh or glab)
+#   workflow.sh watch-merge <branch> <target>
+#                           wait until the branch is MERGED or CLOSED
+#   workflow.sh finish-merge <branch> <target>
+#                           after the merge: update <target>, delete the local branch
 #
 # Settings come from .claude/workflow.conf (shell syntax) at the repository root.
 # Generated files are never edited by hand: on a merge conflict, rerun the command.
@@ -24,6 +31,7 @@ BRANCH_MODEL="trunk"
 CODE_DIR="."
 CODE_REPO=""
 UPSTREAM_REPO=""
+HOSTING=""
 DECISIONS_DIR="docs/decisions"
 TASKS_DIR=".context/tasks"
 # shellcheck disable=SC1091
@@ -245,14 +253,134 @@ HOOK
     echo "Code repository ready → $CODE_DIR (leak guard: $hook)"
 }
 
+hosting() {
+    # HOSTING wins; otherwise the host name of origin decides. A self-hosted server
+    # with a neutral domain needs HOSTING in .claude/workflow.conf.
+    if [ -n "$HOSTING" ]; then
+        echo "$HOSTING"
+        return 0
+    fi
+    local host
+    host=$(git -C "$CODE_DIR" remote get-url origin 2>/dev/null || true)
+    host=${host#*://}
+    host=${host#*@}
+    host=${host%%[:/]*}
+    case "$host" in
+        *github*) echo github ;;
+        *gitlab*) echo gitlab ;;
+        *) echo other ;;
+    esac
+}
+
+# The remote that receives the merge: a contribution is merged upstream.
+target_remote() {
+    if [ "$PROFILE" = "contribution" ]; then echo upstream; else echo origin; fi
+}
+
+# Is the work of a local branch in the remote target? The hosting may keep the
+# commits (fast-forward, merge commit), rewrite them (rebase) or squash them.
+is_merged() {
+    local branch="refs/heads/$1" target="$2" picked tree
+    git -C "$CODE_DIR" merge-base --is-ancestor "$branch" "$target" && return 0
+    picked=$(git -C "$CODE_DIR" cherry "$target" "$branch") || return 1
+    grep -q '^+' <<< "$picked" || return 0
+    # Squash: merging the branch again would change nothing (git 2.38+).
+    tree=$(git -C "$CODE_DIR" merge-tree --write-tree "$target" "$branch" 2>/dev/null) || return 1
+    [ "$tree" = "$(git -C "$CODE_DIR" rev-parse "$target^{tree}")" ]
+}
+
+# Print NEW (never pushed), OPEN, MERGED or CLOSED (the remote branch is gone, its
+# work is not in the target). Return 1 when the remote does not answer.
+merge_state() {
+    local branch="$1" target="$2" remote heads
+    remote=$(target_remote)
+    # The upstream must be the branch itself: a branch created from origin/main may
+    # track main.
+    if [ "$(git -C "$CODE_DIR" config "branch.$branch.merge" || true)" != "refs/heads/$branch" ]; then
+        echo NEW
+        return 0
+    fi
+    # Look at the branch before the target: a merge that lands in between is then
+    # seen as merged, not as closed.
+    heads=$(GIT_TERMINAL_PROMPT=0 git -C "$CODE_DIR" ls-remote origin "refs/heads/$branch" 2>/dev/null) || return 1
+    GIT_TERMINAL_PROMPT=0 git -C "$CODE_DIR" fetch -q "$remote" \
+        "+refs/heads/$target:refs/remotes/$remote/$target" 2>/dev/null || return 1
+    if is_merged "$branch" "refs/remotes/$remote/$target"; then
+        echo MERGED
+    elif [ -n "$heads" ]; then
+        echo OPEN
+    else
+        echo CLOSED
+    fi
+}
+
+watch_merge() {
+    # Network failures do not end the wait.
+    local state
+    while true; do
+        state=$(merge_state "$1" "$2") || state=""
+        case "$state" in
+            NEW | MERGED | CLOSED)
+                echo "$state $1 → $2"
+                return 0
+                ;;
+        esac
+        sleep "${WATCH_INTERVAL:-15}"
+    done
+}
+
+finish_merge() {
+    local branch="$1" target="$2" state current remote
+    remote=$(target_remote)
+    state=$(merge_state "$branch" "$target") || { echo "The remote does not answer – try again later."; return 1; }
+    if [ "$state" != "MERGED" ]; then
+        echo "$branch is $state, not MERGED – nothing is changed."
+        return 1
+    fi
+    current=$(git -C "$CODE_DIR" branch --show-current)
+    if [ "$current" = "$branch" ]; then
+        if ! git -C "$CODE_DIR" diff --quiet HEAD; then
+            echo "$branch is merged, but it has uncommitted changes – nothing is changed."
+            return 1
+        fi
+        git -C "$CODE_DIR" checkout -q "$target"
+        current="$target"
+    fi
+    if [ "$current" = "$target" ]; then
+        git -C "$CODE_DIR" merge -q --ff-only "refs/remotes/$remote/$target"
+    else
+        # Another branch is checked out: move the target without touching the work tree.
+        git -C "$CODE_DIR" fetch -q "$remote" "refs/heads/$target:refs/heads/$target"
+    fi
+    # -D: after a rebase merge the hashes differ; is_merged has proved the work is in.
+    git -C "$CODE_DIR" branch -q -D "$branch"
+    git -C "$CODE_DIR" fetch -q --prune origin || true
+    echo "$target updated to $(git -C "$CODE_DIR" rev-parse --short "$target"), local branch $branch deleted."
+}
+
+need_branches() {
+    if [ $# -ne 3 ]; then
+        echo "Usage: workflow.sh $1 <branch> <target>"
+        exit 1
+    fi
+    if ! git -C "$CODE_DIR" show-ref --verify --quiet "refs/heads/$2"; then
+        echo "No local branch $2."
+        exit 1
+    fi
+}
+
 case "${1:-}" in
+    hosting) hosting ;;
+    merge-state) need_branches "$@"; merge_state "$2" "$3" ;;
+    watch-merge) need_branches "$@"; watch_merge "$2" "$3" ;;
+    finish-merge) need_branches "$@"; finish_merge "$2" "$3" ;;
     adr-index) adr_index ;;
     tasks) tasks "${2:-}" ;;
     roadmap) roadmap ;;
     done) done_tasks ;;
     bootstrap) bootstrap ;;
     *)
-        sed -n '2,13p' "$SCRIPT" | sed 's/^# \{0,1\}//'
+        sed -n '2,20p' "$SCRIPT" | sed 's/^# \{0,1\}//'
         exit 1
         ;;
 esac

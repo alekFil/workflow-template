@@ -54,7 +54,7 @@ run only when you type them; the rest Claude may also start on a matching reques
 | `/go` | `[task]` or `next N` | After the discussion: plan, `/check-plan`, code, polish, verify with `/code-review`, commit, close – without stops |
 | `/polish` | `[path]`, `--staged` or `--all` | Clean up generated code – built-in `simplify` + rules from `.claude/rules/` |
 | `/commit` | `[--force] [what to include]` | Show diff → wait for confirmation (`--force` – no wait) → commit |
-| `/close` | `[--force]` | Delete the card, then merge the branch or open a pull request |
+| `/close` | `[--force]` | Delete the card, then merge the branch, or open a pull request and finish after its merge |
 | `/report` |  | Write `.context/status.md` (not committed) |
 | `/sync` |  | Compare code with documentation, suggest edits |
 | `/summary` | `[note]` | After a task or release: report, sync, commit, close – without stops |
@@ -70,6 +70,7 @@ Helper script:
 .claude/scripts/workflow.sh done        # closed tasks from git history
 .claude/scripts/workflow.sh adr-index   # regenerate docs/decisions/README.md
 .claude/scripts/workflow.sh bootstrap   # devmeta: clone code/, install the leak guard
+.claude/scripts/workflow.sh finish-merge <branch> <target>   # after a merge: update target, delete branch
 ```
 
 ## Branches
@@ -85,7 +86,14 @@ main                             main          ← releases (dev → main by you
 ```
 
 - `MERGE_MODE=local` – `/close` rebases and merges with `--ff-only` on your machine.
-- `MERGE_MODE=pr` – `/close` pushes the task branch and opens a pull request.
+- `MERGE_MODE=pr` – `/close` pushes the task branch and opens a pull request (a merge
+  request on GitLab). You merge it on the hosting. While the session is open, Claude
+  checks every 15 seconds, then updates the local `main` or `dev` and deletes the task
+  branch. If the session was closed, run `/close` on the task branch again.
+
+GitHub or GitLab is taken from the address of `origin`; for a self-hosted server with a
+neutral domain set `HOSTING` in `.claude/workflow.conf`. Without `gh`, on GitHub you
+open the pull request by a link from Claude.
 
 Claude never pushes `main`, `dev` or tags and never merges `dev` → `main`.
 
@@ -157,7 +165,7 @@ Profiles below and `.claude/workflow.conf`.
 | `.context/discussions/` | Discussions between people |
 | `.context/history/retros/` | Retrospectives |
 | `.context/notes/` | Your private notes – not committed |
-| `.claude/workflow.conf` | Profile, branch model, merge mode, paths |
+| `.claude/workflow.conf` | Profile, branch model, merge mode, hosting, paths |
 | `.claude/rules/` | Workflow, text and project rules |
 
 ## Profiles

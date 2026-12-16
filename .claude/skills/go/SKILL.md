@@ -78,7 +78,8 @@ report which cards went without a discussion.
 7. **Commit.** Follow `.claude/skills/commit/SKILL.md` without the confirmation
    steps: split by type, trailers and `Why:` as usual.
 8. **Close.** Run `.claude/skills/close/SKILL.md`. In `MERGE_MODE=pr` the run ends
-   with an open pull request.
+   with an open pull request and a running watcher; on `MERGED` finish pass 2 right
+   away.
 9. **Report** (format below).
 
 ## Decision rule – forks the discussion did not cover
