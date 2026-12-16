@@ -44,7 +44,7 @@ NON_GIT=$(find . -mindepth 1 -maxdepth 1 -not -name ".git" | wc -l)
 if [ "$NON_GIT" -gt 0 ]; then
     echo -e "${YELLOW}Warning:${NC} directory is not empty."
     echo "  Will be overwritten: CLAUDE.md, WORKFLOW.md, .claude/, .context/"
-    echo "  Kept if they exist: docs/product.md, docs/decisions/"
+    echo "  Kept if they exist: files in docs/"
     echo "  .gitignore will be appended (not overwritten)."
     echo ""
     read -p "Continue? [y/N]: " OVERWRITE_CONFIRM <"$TTY"
@@ -199,7 +199,9 @@ if [ -n "$WT_SOURCE" ]; then
         exit 1
     fi
     echo "Copying template from $WT_SOURCE..."
-    TEMPLATE_DIR="$WT_SOURCE/template"
+    TEMPLATE_DIR="$TMPDIR_WT/template"
+    mkdir "$TEMPLATE_DIR"
+    cp -a "$WT_SOURCE/template/." "$TEMPLATE_DIR"
 else
     echo "Downloading template ($WT_REF)..."
     MAX_ATTEMPTS=3
@@ -230,6 +232,49 @@ else
         echo -e "${RED}Error:${NC} template/ not found in the archive."
         exit 1
     fi
+fi
+
+# Prepare the template in the temporary directory: edits and deletions there cannot
+# touch the owner's files.
+# Fill placeholders. Values are escaped for sed; "-i.bak" works with GNU and BSD sed.
+sed_escape() { printf '%s' "$1" | sed -e 's/[&|\\]/\\&/g'; }
+sed_inplace() {
+    local expr="$1"; shift
+    local f
+    for f in "$@"; do
+        sed -i.bak -e "$expr" "$f" && rm -f "$f.bak"
+    done
+}
+echo "Filling placeholders..."
+MD_FILES=()
+while IFS= read -r -d '' f; do
+    MD_FILES+=("$f")
+done < <(find "$TEMPLATE_DIR" -type f -name "*.md" -print0)
+sed_inplace "s|{PROJECT_NAME}|$(sed_escape "$PROJECT_NAME")|g" "${MD_FILES[@]}"
+sed_inplace "s|{COMMUNICATION_LANGUAGE}|$(sed_escape "$COMM_LANG")|g" "${MD_FILES[@]}"
+sed_inplace "s|{CONTEXT_LANGUAGE}|$(sed_escape "$CONTEXT_LANG")|g" "${MD_FILES[@]}"
+sed_inplace "s|{CODE_COMMENTS_LANGUAGE}|$(sed_escape "$CODE_LANG")|g" "${MD_FILES[@]}"
+CONF="$TEMPLATE_DIR/.claude/workflow.conf"
+sed_inplace "s|{BRANCH_MODEL}|$BRANCH_MODEL|;s|{MERGE_MODE}|$MERGE_MODE|" "$CONF"
+
+# Profile settings
+set_conf() { sed_inplace "s|^$1=.*|$1=$(sed_escape "$2")|" "$CONF"; }
+set_conf PROFILE "$PROFILE"
+if [ "$PROFILE" != "project" ]; then
+    set_conf CODE_DIR code
+    set_conf CODE_REPO "${CODE_REPO:-}"
+fi
+if [ "$PROFILE" = "own-oss" ]; then
+    # Public ADRs live in the code repository; the product file stays private here.
+    set_conf DECISIONS_DIR code/docs/decisions
+    rm -rf "$TEMPLATE_DIR/docs/decisions"
+fi
+if [ "$PROFILE" = "contribution" ]; then
+    set_conf UPSTREAM_REPO "$UPSTREAM_REPO"
+    set_conf UPSTREAM_BRANCH "$UPSTREAM_BRANCH"
+    set_conf DECISIONS_DIR none
+    set_conf PRODUCT_FILE none
+    rm -rf "$TEMPLATE_DIR/docs"
 fi
 
 # Workflow files are replaced; project documents in docs/ are never overwritten.
@@ -264,47 +309,6 @@ TEMPLATE_GITIGNORE=$(cat .gitignore)
     echo "# workflow-template:end"
 } > .gitignore.new
 mv .gitignore.new .gitignore
-
-# Fill placeholders. Values are escaped for sed; "-i.bak" works with GNU and BSD sed.
-sed_escape() { printf '%s' "$1" | sed -e 's/[&|\\]/\\&/g'; }
-sed_inplace() {
-    local expr="$1"; shift
-    local f
-    for f in "$@"; do
-        sed -i.bak -e "$expr" "$f" && rm -f "$f.bak"
-    done
-}
-echo "Filling placeholders..."
-# -f skips broken symlinks: sed fails on them.
-MD_FILES=()
-while IFS= read -r -d '' f; do
-    if [ -f "$f" ]; then MD_FILES+=("$f"); fi
-done < <(find . -name "*.md" -not -path "./.git/*" -not -path "./code/*" -print0)
-sed_inplace "s|{PROJECT_NAME}|$(sed_escape "$PROJECT_NAME")|g" "${MD_FILES[@]}"
-sed_inplace "s|{COMMUNICATION_LANGUAGE}|$(sed_escape "$COMM_LANG")|g" "${MD_FILES[@]}"
-sed_inplace "s|{CONTEXT_LANGUAGE}|$(sed_escape "$CONTEXT_LANG")|g" "${MD_FILES[@]}"
-sed_inplace "s|{CODE_COMMENTS_LANGUAGE}|$(sed_escape "$CODE_LANG")|g" "${MD_FILES[@]}"
-sed_inplace "s|{BRANCH_MODEL}|$BRANCH_MODEL|;s|{MERGE_MODE}|$MERGE_MODE|" .claude/workflow.conf
-
-# Profile settings
-set_conf() { sed_inplace "s|^$1=.*|$1=$(sed_escape "$2")|" .claude/workflow.conf; }
-set_conf PROFILE "$PROFILE"
-if [ "$PROFILE" != "project" ]; then
-    set_conf CODE_DIR code
-    set_conf CODE_REPO "${CODE_REPO:-}"
-fi
-if [ "$PROFILE" = "own-oss" ]; then
-    # Public ADRs live in the code repository; the product file stays private here.
-    set_conf DECISIONS_DIR code/docs/decisions
-    rm -rf docs/decisions
-fi
-if [ "$PROFILE" = "contribution" ]; then
-    set_conf UPSTREAM_REPO "$UPSTREAM_REPO"
-    set_conf UPSTREAM_BRANCH "$UPSTREAM_BRANCH"
-    set_conf DECISIONS_DIR none
-    set_conf PRODUCT_FILE none
-    rm -rf docs
-fi
 
 # Hide assistant files via .git/info/exclude
 if [[ "$HIDE_FILES" == "y" || "$HIDE_FILES" == "Y" ]]; then
