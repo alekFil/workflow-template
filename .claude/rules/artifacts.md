@@ -21,6 +21,9 @@ belongs to one class:
   non-goals, product boundary. Only the owner edits it.
 - `<DECISIONS_DIR>/` – ADRs, one file each, and the generated `README.md` index.
 - `<TASKS_DIR>/<slug>.md` – task cards.
+- `<TASKS_DIR>/<slug>.accept.sh` – optional acceptance script of one task for the
+  runner, not in git: the agent that does the task must not see it. Exit code 0 means
+  accepted. The runner deletes it after a successful run.
 - `.context/blueprint.md` – how the system is built: components, flows, data,
   infrastructure. No purpose, no ADR table, no list of implemented features.
 - `.context/discussions/` – team discussions between people.

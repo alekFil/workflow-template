@@ -3,3 +3,4 @@
 .claude/chat_history/
 .env
 .context/status.md
+.context/tasks/*.accept.sh
