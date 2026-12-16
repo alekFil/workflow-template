@@ -74,7 +74,9 @@ What and why, in a few sentences.
 
 **Current task** – the card whose `branch:` field equals the current branch of the
 code repository, or whose slug matches it (`feature/<slug>`, `hotfix/<slug>`). If no
-card matches, the single card with `status: in-progress`; if there are several, ask.
+card matches and the branch is `main` or `dev`, the single card with
+`status: in-progress`; if there are several, ask. A task branch without a matching
+card has no current task: never take another card for it.
 
 The `## Plan` section is task-local: it exists only while the task is open and goes
 away with the card.

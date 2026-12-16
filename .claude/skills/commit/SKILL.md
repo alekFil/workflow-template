@@ -43,6 +43,11 @@ one.
 
 ### 3. Show the list of changes and ask for confirmation
 
+In `MERGE_MODE=pr`, if the code repository is on `main` or `dev`, the commit goes to
+a new branch (`.claude/rules/branching.md`, «No direct commits in `pr`»). Choose
+`feature/<slug>`: the slug of the card being worked on, otherwise a short name of the
+change. Print the branch above the list. `--force` does not lift this rule.
+
 With `--force` – print the list and go on to step 4 without waiting.
 
 ```text
@@ -55,6 +60,17 @@ Confirm or clarify what to include.
 ```
 
 With one repository – one list. Wait for explicit confirmation.
+
+If step 3 named a new branch, create it now from the integration branch. Uncommitted
+changes move with it:
+
+```bash
+git -C <CODE_DIR> fetch <remote>
+git -C <CODE_DIR> switch --no-track -c feature/<slug> <remote>/<integration branch>
+```
+
+If git refuses because the changes conflict, or the local integration branch has
+commits that are not on the remote – stop and report. Never stash or reset.
 
 ### 4. Determine commit type and order
 

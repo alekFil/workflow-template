@@ -45,6 +45,19 @@ record the name in the card's frontmatter: `branch: fix/123-crash`.
   merge must keep the `Closes-Task:` trailer as the last line of the message,
   otherwise `workflow.sh done` misses the task.
 
+### No direct commits in `pr`
+
+With `MERGE_MODE=pr` never commit to `main` or `dev` of the code repository. Every
+change reaches them through a pull request, also a change without a task card: new
+cards, documentation, a one-line fix.
+
+- A change without a card gets its own branch `feature/<slug>`, the slug names the
+  change: `feature/factory-cards`. `/commit` creates it when the current branch is
+  `main` or `dev`; `/close` opens the pull request and has no card to delete.
+- Exception: the first commit of a new repository, while `origin` has no integration
+  branch yet.
+- The context repository of devmeta profiles is not affected: it has only `main`.
+
 ## Never without an explicit request of the owner
 
 - push `main`, `dev` or tags;
