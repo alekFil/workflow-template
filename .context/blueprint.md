@@ -29,7 +29,7 @@
 - `.claude/workflow.conf` – `PROFILE=project`, `BRANCH_MODEL=trunk`,
   `MERGE_MODE=pr`.
 - `.claude/rules/` – правила workflow и текста; плюс `no-placeholder-leaks.md`.
-- `.claude/skills/<name>/SKILL.md` – 15 скиллов, копии шаблонных, кроме `organize`.
+- `.claude/skills/<name>/SKILL.md` – 17 скиллов, копии шаблонных, кроме `organize`.
 - `.claude/scripts/workflow.sh` – копия шаблонного скрипта.
 - `.context/blueprint.md` – этот файл; `.context/tasks/` – карточки задач;
   `.context/status.md` – генерируется `/report`, не в git.
@@ -47,8 +47,8 @@
 - `.claude/rules/`: `artifacts`, `adr-discipline`, `branching`, `profiles`,
   `skill-boundaries`, `text-conventions`, `markdown-conventions` (`paths:
   **/*.md`), `technical-text-style`, пример `no-dead-code`.
-- `.claude/skills/`: `architect`, `next`, `task`, `record`, `dev`, `go`, `polish`
-  (с `rules-format.md`), `commit`, `close`, `report`, `sync`, `summary`, `retro`,
+- `.claude/skills/`: `architect`, `check-plan`, `next`, `task`, `record`, `dev`, `go`,
+  `polish` (с `rules-format.md`), `commit`, `close`, `report`, `sync`, `summary`, `retro`,
   `roadmap`, `organize`, `writing-style`. У скиллов, меняющих git или решения, и у
   переключателей режимов – `disable-model-invocation: true`.
 - `.claude/scripts/workflow.sh` – `tasks`, `roadmap`, `done`, `adr-index`, `bootstrap`.
