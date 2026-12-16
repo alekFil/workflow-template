@@ -7,7 +7,7 @@ created: 2026-11-26
 
 # Миграция развернутых проектов на новую структуру
 
-Перед слиянием `dev → main` дать путь перехода для проектов, развернутых из `v1`:
+Дать путь перехода для проектов, развернутых из `v1` (выпуск `v2` ее не ждет):
 `commands/` и `skills/meta/` → `skills/<name>/SKILL.md`, `decisions.md` → файлы в
 `docs/decisions/`, `to-do.md` → карточки задач, `status.md` → вне git,
 `blueprint.md` → `docs/product.md` и урезанный blueprint, `workflow.conf`.
