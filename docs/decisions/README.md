@@ -8,6 +8,7 @@ One file per decision: `YYYY-MM-DD-<slug>.md`. New decisions – `/record`.
 
 | Date | Decision | Former number |
 | --- | --- | --- |
+| 2026-12-16 | [Репозиторий шаблона работает по модели trunk с pull request](2026-12-16-maintainer-trunk-pr.md) | – |
 | 2026-12-12 | [Роадмап генерируется из карточек задач](2026-12-12-roadmap-from-cards.md) | – |
 | 2026-11-26 | [Скиллы в официальном формате Claude Code, правила в `.claude/rules/`](2026-11-26-skills-official-format.md) | ADR-036 |
 | 2026-11-26 | [Общий текст без конфликтов: ADR по файлам, карточки задач, status вне git](2026-11-26-shared-text-without-conflicts.md) | – |
