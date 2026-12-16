@@ -64,7 +64,9 @@ your-project/
 │   ├── workflow.conf      ← profile, branch model, merge mode, paths
 │   ├── rules/             ← workflow, text and project rules (loaded automatically)
 │   ├── skills/<name>/     ← one SKILL.md per command
-│   └── scripts/workflow.sh ← task list, roadmap, done list, ADR index, devmeta bootstrap
+│   └── scripts/
+│       ├── workflow.sh    ← task list, roadmap, done list, ADR index, devmeta bootstrap
+│       └── runner.py      ← runs one task card with /go in a sandbox
 └── .context/
     ├── blueprint.md       ← how the system is built
     ├── tasks/             ← task cards; the plan of a task lives in its card

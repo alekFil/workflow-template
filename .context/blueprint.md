@@ -30,11 +30,12 @@
   `MERGE_MODE=pr`.
 - `.claude/rules/` – правила workflow и текста; плюс `no-placeholder-leaks.md`.
 - `.claude/skills/<name>/SKILL.md` – 17 скиллов, копии шаблонных, кроме `organize`.
-- `.claude/scripts/workflow.sh` – копия шаблонного скрипта.
+- `.claude/scripts/workflow.sh`, `runner.py` – копии шаблонных скриптов.
 - `.context/blueprint.md` – этот файл; `.context/tasks/` – карточки задач;
   `.context/status.md` – генерируется `/report`, не в git.
 - `.context/history/retros/` – ретроспективы; `.context/notes/` – приватные заметки.
 - `scripts/install.sh`, `scripts/uninstall.sh` – установка и удаление.
+- `scripts/tests/` – тесты установщика и Runner.
 
 ### 2.2 Шаблонный слой
 
@@ -53,6 +54,8 @@
   переключателей режимов – `disable-model-invocation: true`.
 - `.claude/scripts/workflow.sh` – `tasks`, `roadmap`, `done`, `adr-index`, `bootstrap`;
   для pull request – `hosting`, `merge-state`, `watch-merge`, `finish-merge`.
+- `.claude/scripts/runner.py` – выполняет одну карточку через `/go` в песочнице,
+  проводит приемку и возвращает ветку задачи.
 - `.context/blueprint.md` – заготовка устройства; `tasks/`, `discussions/`,
   `history/`, `notes/` – пустые.
 - `.gitignore` – `notes/`, `status.md`, локальные настройки.
@@ -83,6 +86,8 @@
 /next или /task → /architect (план в карточке на feature/<slug>) → /check-plan → /commit
 → /dev → /commit → /close (Closes-Task, merge или pull request)
 короткий путь: /go
+без участия владельца: runner.py <slug> → клон → claude -p "/go <slug>" → приемка
+в новом клоне → feature/<slug> в репозитории владельца → pull request
 ```
 
 ### 3.2 Мейнтейнинг шаблона
@@ -108,5 +113,6 @@ request. Установщик берет шаблон из `main`, поэтом�
 .claude/rules/profiles.md → commit, close, dev, record
 workflow.sh adr-index → docs/decisions/README.md
 workflow.sh tasks / roadmap / done → next, task, roadmap, report, retro
+.claude/workflow.conf, карточка, *.accept.sh → runner.py → /go, workflow.sh hosting
 scripts/install.sh → template/, workflow.sh bootstrap
 ```
