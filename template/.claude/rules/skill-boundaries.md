@@ -26,4 +26,8 @@ owner starts them.
   (recommended edits applied without the agreement step) → `/commit` → `/close` in
   one run. Same hard stops as `/go`.
 
+- **The runner** (`.claude/scripts/runner.py`) starts `/go` in a sandbox. A session
+  starts the runner only on the owner's explicit request, for the tasks the owner
+  named. It never picks a task by itself.
+
 Enforcement is soft: the rule lives in skill text and model discipline.

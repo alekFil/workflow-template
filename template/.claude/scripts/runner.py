@@ -1,0 +1,830 @@
+#!/usr/bin/env python3
+"""Run one task card with /go in a sandbox and accept the result.
+
+    python3 .claude/scripts/runner.py <slug>
+
+The runner is a plain program, not an agent. It clones the repository into a
+sandbox, runs `claude -p "/go <slug>"` there, checks the result in a fresh clone and
+brings the task branch back. With MERGE_MODE=pr it also pushes the branch and opens
+a pull request; it never merges.
+
+Settings in .claude/workflow.conf: RUNNER_CHECK (project check, a shell command) and
+RUNNER_TIMEOUT (minutes, for the agent and for each check). An optional
+<TASKS_DIR>/<slug>.accept.sh checks one task; it must fail before the run.
+
+Progress goes to stderr. The result is JSON on stdout and in result.json of the run
+directory. Exit code 0 means status "finished".
+"""
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+from pathlib import Path
+from typing import NamedTuple
+
+ROOT = Path(__file__).resolve().parents[2]
+CONF = ".claude/workflow.conf"
+NO_OBJECT = "0" * 40
+NETWORK_TIMEOUT = 120
+STOP_GRACE = 10
+POLL = 0.5
+# SIGHUP: a closed terminal must not leave the agent running.
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+CONF_DEFAULTS = {
+    "PROFILE": "project",
+    "BRANCH_MODEL": "trunk",
+    "MERGE_MODE": "local",
+    "HOSTING": "",
+    "CODE_DIR": ".",
+    "TASKS_DIR": ".context/tasks",
+    "RUNNER_CHECK": "",
+    "RUNNER_TIMEOUT": "45",
+}
+# Variables that move the run away from the owner's subscription login.
+FOREIGN_AUTH = (
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+)
+TOKEN = "CLAUDE_CODE_OAUTH_TOKEN"
+# Set by a calling git hook, they would point git at the wrong repository.
+GIT_LOCAL = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_PREFIX",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+)
+
+
+class RunError(Exception):
+    """The run cannot go on: the reason and the status for the result."""
+
+    def __init__(self, reason, status="error"):
+        super().__init__(reason)
+        self.status = status
+
+
+class Interrupted(BaseException):
+    """One of STOP_SIGNALS. Not an Exception: no handler may swallow it."""
+
+
+def log(text):
+    print(f"runner: {text}", file=sys.stderr, flush=True)
+
+
+# --- Processes -----------------------------------------------------------------
+
+
+def clean_env(keep_token=False):
+    """The environment without traces of the calling Claude session and git hook."""
+    env = {}
+    for key, value in os.environ.items():
+        if key == TOKEN:
+            keep = keep_token
+        else:
+            keep = not key.startswith(("CLAUDECODE", "CLAUDE_CODE_")) and key not in GIT_LOCAL
+        if keep:
+            env[key] = value
+    return env
+
+
+def process_table():
+    """{pid: (parent pid, start time)}"""
+    out = subprocess.run(
+        ["ps", "-axo", "pid=,ppid=,lstart="],
+        env={**os.environ, "LC_ALL": "C"},
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    table = {}
+    for line in out.splitlines():
+        pid, ppid, started = line.split(None, 2)
+        table[int(pid)] = (int(ppid), started)
+    return table
+
+
+class ProcessTree:
+    """A process and every descendant seen so far.
+
+    Commands of the agent run in sessions of their own, so a signal to the process
+    group does not reach them. Descendants are remembered while their parents live.
+    """
+
+    def __init__(self, process):
+        self.process = process
+        self.seen = {}
+
+    def refresh(self):
+        table = process_table()
+        # A remembered process may have lost its parent but still have children.
+        known = {self.process.pid} if self.process.poll() is None else set()
+        known |= self.living(table)
+        grown = True
+        while grown:
+            found = {pid for pid, (ppid, _) in table.items() if ppid in known} - known
+            known |= found
+            grown = bool(found)
+        self.seen.update({pid: table[pid][1] for pid in known if pid in table})
+
+    def living(self, table):
+        """Remembered processes that still run; a reused pid has another start time."""
+        return {pid for pid, start in self.seen.items() if table.get(pid, (0, ""))[1] == start}
+
+    def stop(self):
+        try:
+            self.stop_all()
+        except Interrupted:
+            # Later signals are ignored, so the second pass reaches the end.
+            self.stop_all()
+            raise
+
+    def stop_all(self):
+        self.refresh()
+        if self.process.poll() is None:
+            self.process.terminate()
+            deadline = time.monotonic() + STOP_GRACE
+            while self.process.poll() is None and time.monotonic() < deadline:
+                self.refresh()
+                time.sleep(0.1)
+            if self.process.poll() is None:
+                self.process.kill()
+            self.process.wait()
+        for sign in (signal.SIGTERM, signal.SIGKILL):
+            for pid in self.living(process_table()):
+                try:
+                    os.kill(pid, sign)
+                except ProcessLookupError:
+                    pass
+            deadline = time.monotonic() + 2
+            while self.living(process_table()) and time.monotonic() < deadline:
+                time.sleep(0.1)
+
+
+class Done(NamedTuple):
+    code: int | None  # None on timeout
+    out: str
+    err: str
+
+
+def run(command, cwd, timeout, env=None):
+    # Files, not pipes: a child left behind cannot block the read.
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        process = subprocess.Popen(
+            command,
+            cwd=cwd,
+            env=clean_env() if env is None else env,
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=err,
+            start_new_session=True,
+        )
+        try:
+            code = process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            ProcessTree(process).stop()
+            code = None
+        except BaseException:
+            ProcessTree(process).stop()
+            raise
+        texts = []
+        for stream in (out, err):
+            stream.seek(0)
+            texts.append(stream.read().decode("utf-8", "replace"))
+        return Done(code, *texts)
+
+
+def git_env():
+    env = clean_env()
+    configured = run(["git", "config", "core.sshCommand"], ROOT, NETWORK_TIMEOUT).out.strip()
+    ssh = env.get("GIT_SSH_COMMAND") or configured or "ssh"
+    env.update(
+        GIT_TERMINAL_PROMPT="0",
+        GIT_SSH_COMMAND=f"{ssh} -o BatchMode=yes",
+        GH_PROMPT_DISABLED="1",
+    )
+    return env
+
+
+def git_try(*args, cwd=ROOT, timeout=NETWORK_TIMEOUT):
+    return run(["git", *args], cwd, timeout, git_env())
+
+
+def git(*args, cwd=ROOT, timeout=NETWORK_TIMEOUT):
+    done = git_try(*args, cwd=cwd, timeout=timeout)
+    if done.code is None:
+        raise RunError(f"git {args[0]} did not answer in {timeout:g} s")
+    if done.code != 0:
+        raise RunError(f"git {args[0]} failed: {done.err.strip()[-500:]}")
+    return done.out.strip()
+
+
+def rev(ref, cwd=ROOT):
+    """The commit of a ref, or None."""
+    done = git_try("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", cwd=cwd)
+    return done.out.strip() if done.code == 0 else None
+
+
+def blob(commit, path, cwd=ROOT):
+    """The bytes of a file in a commit, or None."""
+    shown = subprocess.run(
+        ["git", "show", f"{commit}:{path}"],
+        cwd=cwd,
+        env=clean_env(),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        check=False,
+    )
+    return shown.stdout if shown.returncode == 0 else None
+
+
+# --- Settings and the card -----------------------------------------------------
+
+
+def read_conf(text):
+    """workflow.conf is shell syntax, so bash reads it."""
+    script = "".join(f"unset {key}\n" for key in CONF_DEFAULTS)
+    script += 'eval "$(cat)"\n'
+    script += "".join(f'printf "%s\\0" "${{{key}-{chr(1)}}}"\n' for key in CONF_DEFAULTS)
+    done = subprocess.run(
+        ["bash", "-c", script],
+        input=text,
+        env=clean_env(),
+        capture_output=True,
+        check=False,
+    )
+    values = done.stdout.decode().split("\0")[:-1]
+    if done.returncode != 0 or len(values) != len(CONF_DEFAULTS):
+        raise RunError(f"cannot read {CONF}: {done.stderr.decode().strip()}")
+    return {
+        key: default if value == chr(1) else value
+        for (key, default), value in zip(CONF_DEFAULTS.items(), values)
+    }
+
+
+def card_fields(content):
+    fields = {}
+    lines = content.decode("utf-8", "replace").splitlines()
+    if lines and lines[0] == "---":
+        for line in lines[1:]:
+            if line == "---":
+                break
+            key, separator, value = line.partition(":")
+            if separator:
+                fields[key.strip()] = value.strip().strip('"')
+    return fields
+
+
+class Runner:
+    def __init__(self, slug):
+        self.slug = slug
+        self.branch = f"feature/{slug}"
+        self.started = time.monotonic()
+        self.agent_stopped = False
+        self.check_logs = []
+        self.result = {
+            "status": "error",
+            "task": slug,
+            "branch": None,
+            "commits": [],
+            "pull_request": None,
+            "checks": [],
+            "seconds": 0,
+            "cost_usd": None,
+            "rate_limit": None,
+            "permission_denials": [],
+            "report": None,
+            "log": None,
+            "sandbox": None,
+            "reason": None,
+            "notes": [],
+            "next": None,
+        }
+        cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+        # Two projects may share a directory name.
+        project = f"{ROOT.name}-{hashlib.sha256(str(ROOT).encode()).hexdigest()[:8]}"
+        self.project_dir = cache / "workflow-runner" / project
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        self.run_dir = self.project_dir / f"{slug}-{stamp}-{os.getpid()}"
+        self.run_dir.mkdir(parents=True, mode=0o700)
+        self.origin = self.run_dir / "origin.git"
+        self.work = self.run_dir / "work"
+        self.log_file = self.run_dir / "run.jsonl"
+
+    # --- Before the run ---
+
+    def lock(self):
+        self.lock_file = open(self.project_dir / f"{self.slug}.lock", "w")
+        try:
+            fcntl.flock(self.lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise RunError(f"another runner already works on {self.slug}") from None
+
+    def check_login(self):
+        for name in FOREIGN_AUTH:
+            if os.environ.get(name):
+                raise RunError(f"{name} is set: the run would not use the subscription")
+        # Without ps the runner could not stop the agent.
+        for tool in ("claude", "ps"):
+            if not shutil.which(tool):
+                raise RunError(f"{tool} is not installed")
+        status = run(
+            ["claude", "auth", "status"], ROOT, NETWORK_TIMEOUT, clean_env(keep_token=True)
+        )
+        try:
+            logged_in = json.loads(status.out).get("loggedIn")
+        except ValueError:
+            logged_in = False
+        if not logged_in:
+            raise RunError("claude is not logged in: run `claude auth login`")
+
+    def load_settings(self):
+        try:
+            current = read_conf((ROOT / CONF).read_bytes())
+        except FileNotFoundError:
+            raise RunError(f"{CONF} not found") from None
+        self.target = "dev" if current["BRANCH_MODEL"] == "dev" else "main"
+        self.pull_request = current["MERGE_MODE"] == "pr"
+        if self.pull_request:
+            self.base_ref = f"refs/remotes/origin/{self.target}"
+            git("fetch", "-q", "origin", f"+refs/heads/{self.target}:{self.base_ref}")
+        else:
+            self.base_ref = f"refs/heads/{self.target}"
+        self.base = rev(self.base_ref)
+        if not self.base:
+            raise RunError(f"the integration branch {self.target} does not exist")
+
+        # Where the result of /close appears in the sandbox.
+        if self.pull_request:
+            self.source, self.source_ref = self.origin, f"refs/heads/{self.branch}"
+        else:
+            self.source, self.source_ref = self.work, f"refs/heads/{self.target}"
+
+        # The run follows the settings of the base commit, not of the working copy.
+        text = blob(self.base, CONF)
+        if text is None:
+            raise RunError(f"{CONF} is not in git: the sandbox would have no workflow")
+        self.conf = read_conf(text)
+        for key in ("BRANCH_MODEL", "MERGE_MODE", "HOSTING"):
+            if self.conf[key] != current[key]:
+                raise RunError(f"{key} differs between the working copy and {self.target}")
+        if self.conf["PROFILE"] != "project" or self.conf["CODE_DIR"] != ".":
+            raise RunError("only PROFILE=project is supported")
+        try:
+            self.timeout = float(self.conf["RUNNER_TIMEOUT"]) * 60
+        except ValueError:
+            raise RunError("RUNNER_TIMEOUT is not a number") from None
+        if self.pull_request:
+            command = ["bash", ".claude/scripts/workflow.sh", "hosting"]
+            self.hosting = run(command, ROOT, NETWORK_TIMEOUT).out.strip()
+            if not self.hosting:
+                raise RunError("workflow.sh hosting gives no answer")
+
+    def load_card(self):
+        self.card = f"{self.conf['TASKS_DIR']}/{self.slug}.md"
+        self.card_file = ROOT / self.card
+        if git_try("check-ignore", "-q", self.card).code == 0:
+            raise RunError(f"{self.card} is ignored by git: the workflow must be in git")
+        self.owner_commit = rev(f"refs/heads/{self.branch}")
+        self.check_branch()
+
+        committed = blob(self.owner_commit or self.base, self.card)
+        # Only an uncommitted edit counts: a clean checkout may hold an older card
+        # than the task branch with the plan.
+        status = git("status", "--porcelain", "--untracked-files=all", "--", self.card)
+        self.card_untracked = status.startswith("??")
+        edited = self.card_file.read_bytes() if status and self.card_file.exists() else None
+        self.card_content = committed if edited is None else edited
+        self.card_changed = self.card_content != committed
+        if self.card_changed and self.owner_commit:
+            raise RunError(f"{self.card} has uncommitted edits, and {self.branch} exists")
+        if edited is None and not self.owner_commit and self.unpushed(self.card):
+            raise RunError(f"{self.card} has commits that are not on origin: push {self.target}")
+        if self.card_content is None:
+            raise RunError(f"no card {self.card}")
+
+        fields = card_fields(self.card_content)
+        self.title = fields.get("title") or self.slug
+        if fields.get("status") == "rejected":
+            raise RunError(f"the card {self.slug} is rejected")
+        if fields.get("branch", self.branch) != self.branch:
+            raise RunError("a card with its own branch name is not supported")
+        still_open = [
+            name
+            for name in re.split(r"[,\s]+", fields.get("depends", ""))
+            if name and self.is_open(name)
+        ]
+        if still_open:
+            raise RunError(f"the card depends on open tasks: {', '.join(still_open)}")
+
+    def is_open(self, name):
+        path = f"{self.conf['TASKS_DIR']}/{name}.md"
+        if blob(self.base, path) is not None:
+            return True
+        if git("status", "--porcelain", "--", path).startswith(("??", "A")):
+            return True
+        return self.unpushed(path) and blob(f"refs/heads/{self.target}", path) is not None
+
+    def unpushed(self, path):
+        """Does the local integration branch change the file in commits the base lacks?"""
+        local = rev(f"refs/heads/{self.target}")
+        return bool(local and git("rev-list", "-1", f"{self.base}..{local}", "--", path))
+
+    def check_branch(self):
+        if self.pull_request:
+            remote = git("ls-remote", "origin", f"refs/heads/{self.branch}")
+        else:
+            remote = rev(f"refs/remotes/origin/{self.branch}")
+        if remote:
+            raise RunError(f"{self.branch} is already on origin")
+        # Git cannot keep the branches "feature" and "feature/<slug>" together.
+        if rev("refs/heads/feature"):
+            raise RunError(f"the branch feature does not let git create {self.branch}")
+        if not self.owner_commit:
+            return
+        if self.checked_out():
+            raise RunError(f"{self.branch} is checked out: switch to {self.target} first")
+        changed = git("diff", "--name-only", f"{self.base}...{self.owner_commit}")
+        if set(changed.splitlines()) - {self.card}:
+            raise RunError(f"{self.branch} already changes more than the card")
+
+    def checked_out(self):
+        trees = git("worktree", "list", "--porcelain").splitlines()
+        return f"branch refs/heads/{self.branch}" in trees
+
+    # --- Checks ---
+
+    def load_checks(self):
+        self.accept_file = ROOT / self.conf["TASKS_DIR"] / f"{self.slug}.accept.sh"
+        # In memory only until the agent is stopped: it could read or edit a copy.
+        self.accept = self.accept_file.read_bytes() if self.accept_file.exists() else None
+        # The task check first: it is usually faster, and a refusal comes sooner.
+        for name, source in (("task", self.accept), ("project", self.conf["RUNNER_CHECK"])):
+            if source:
+                self.result["checks"].append({"name": name, "before": None, "after": None})
+        if not self.result["checks"]:
+            raise RunError(f"nothing to accept with: no RUNNER_CHECK, no {self.accept_file.name}")
+
+    def run_check(self, check, checkout, stage):
+        log(f"{check['name']} check, {stage} the run")
+        with tempfile.TemporaryDirectory() as folder:
+            if check["name"] == "project":
+                command = ["bash", "-c", self.conf["RUNNER_CHECK"]]
+            else:
+                script = Path(folder) / "accept.sh"
+                script.write_bytes(self.accept)
+                command = ["bash", str(script)]
+            done = run(command, checkout, self.timeout)
+        check[stage] = "timeout" if done.code is None else done.code
+        self.check_logs.append((f"check-{check['name']}-{stage}.log", done.out + done.err))
+        return check[stage]
+
+    def run_checks(self, source, commit, stage, judge=lambda check, code: None):
+        """Run every check in a fresh clone of source at the commit."""
+        checkout = self.run_dir / f"check-{stage}"
+        self.git_local("clone", "-q", "--no-checkout", str(source), str(checkout))
+        try:
+            for check in self.result["checks"]:
+                # The same files for each check, whatever the previous one left.
+                self.git_local("checkout", "-q", "--force", "--detach", commit, cwd=checkout)
+                self.git_local("clean", "-qffdx", cwd=checkout)
+                judge(check, self.run_check(check, checkout, stage))
+        finally:
+            shutil.rmtree(checkout, ignore_errors=True)
+
+    @staticmethod
+    def judge_before(check, code):
+        """A check that cannot tell the base from the result proves nothing."""
+        if check["name"] == "project":
+            if code != 0:
+                raise RunError(f"RUNNER_CHECK does not pass before the run ({code})")
+        elif code == 0:
+            raise RunError("the task check passes before the run, so it proves nothing")
+        elif code in ("timeout", 126, 127):
+            raise RunError(f"the task check cannot run ({code})")
+
+    # --- The agent ---
+
+    def git_local(self, *args, cwd=ROOT):
+        """Git work that grows with the repository: no network limit."""
+        return git(*args, cwd=cwd, timeout=self.timeout)
+
+    def prepare_sandbox(self):
+        self.result["sandbox"] = str(self.run_dir)
+        git("init", "-q", "--bare", str(self.origin))
+        # A fetch, not a local clone: that one would share files with the owner's .git.
+        base = f"{self.base_ref}:refs/heads/{self.target}"
+        self.git_local("fetch", "-q", str(ROOT), base, cwd=self.origin)
+        git("symbolic-ref", "HEAD", f"refs/heads/{self.target}", cwd=self.origin)
+        # /close pushes with options when HOSTING=gitlab.
+        git("config", "receive.advertisePushOptions", "true", cwd=self.origin)
+        self.git_local("clone", "-q", str(self.origin), str(self.work))
+        for key in ("user.name", "user.email"):
+            done = git_try("config", key)
+            if done.code == 0:
+                git("config", key, done.out.strip(), cwd=self.work)
+        if self.owner_commit:
+            ref = f"refs/heads/{self.branch}"
+            git("fetch", "-q", str(ROOT), f"{ref}:{ref}", cwd=self.work)
+            git("switch", "-q", self.branch, cwd=self.work)
+        else:
+            # No upstream: otherwise `git branch -d` in /close compares with origin.
+            git("switch", "-q", "--no-track", "-c", self.branch, cwd=self.work)
+        if self.card_changed:
+            path = self.work / self.card
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(self.card_content)
+            git("add", "--", self.card, cwd=self.work)
+            git("commit", "-q", "-m", f"docs: card {self.slug}", cwd=self.work)
+
+    def unfinished(self, last):
+        """Why the task is not finished yet, or None."""
+        if last is None:
+            return "the agent gave no result"
+        if last.get("is_error"):
+            return "the agent ended with an error"
+        if git("status", "--porcelain", cwd=self.work):
+            return "uncommitted changes are left"
+        self.tip = rev(self.source_ref, cwd=self.source)
+        if not self.tip or self.tip == self.base:
+            return "the task branch is not closed"
+        if blob(self.tip, self.card, cwd=self.source) is not None:
+            return "the card is not deleted"
+        if git_try("merge-base", "--is-ancestor", self.base, self.tip, cwd=self.source).code != 0:
+            return "the result does not contain the base commit"
+        return None
+
+    def run_agent(self):
+        """Run /go until the task is finished, the agent stops or the time is over."""
+        command = [
+            "claude", "-p", f"/go {self.slug}",
+            "--permission-mode", "auto",
+            "--permission-prompts", "none",
+            "--strict-mcp-config",
+            "--output-format", "stream-json", "--verbose",
+        ]  # fmt: skip
+        self.result["log"] = str(self.log_file)
+        log(f"/go {self.slug}, log: {self.log_file}")
+        deadline = time.monotonic() + self.timeout
+        last = None
+        with open(self.log_file, "wb") as out, open(self.log_file, "rb") as events:
+            process = subprocess.Popen(
+                command,
+                cwd=self.work,
+                env=clean_env(keep_token=True),
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+            tree = ProcessTree(process)
+            tail = b""
+            try:
+                while True:
+                    # Order matters: output written before the exit is still read.
+                    exited = process.poll() is not None
+                    tail += events.read()
+                    *lines, tail = tail.split(b"\n")
+                    if exited:
+                        lines.append(tail)
+                    results = [event for event in map(self.read_event, lines) if event]
+                    if results:
+                        last = results[-1]
+                        self.keep_result(last)
+                    if results or exited:
+                        reason = self.unfinished(last)
+                        if reason is None:
+                            return
+                        if exited:
+                            raise self.agent_error("stopped", reason, last)
+                    if time.monotonic() > deadline:
+                        reason = f"no finished task in {self.timeout / 60:g} min"
+                        raise self.agent_error("timeout", reason, last)
+                    tree.refresh()
+                    time.sleep(POLL)
+            finally:
+                tree.stop()
+                self.agent_stopped = True
+
+    def read_event(self, line):
+        """Note the facts of one log line; return it if it is a result."""
+        try:
+            event = json.loads(line)
+        except ValueError:
+            return None
+        if not isinstance(event, dict):
+            return None
+        if event.get("type") == "system" and event.get("subtype") == "init":
+            source = event.get("apiKeySource")
+            if source != "none":
+                raise RunError(f"claude uses an API key ({source}), not the subscription")
+        if event.get("type") == "rate_limit_event":
+            self.result["rate_limit"] = event.get("rate_limit_info")
+        return event if event.get("type") == "result" else None
+
+    def keep_result(self, event):
+        self.result["report"] = event.get("result")
+        self.result["cost_usd"] = event.get("total_cost_usd")
+        self.result["permission_denials"] = event.get("permission_denials") or []
+
+    def agent_error(self, status, reason, last):
+        limit = self.result["rate_limit"] or {}
+        if limit.get("status") == "rejected" and last and last.get("is_error"):
+            return RunError("the subscription limit is used up", "limit")
+        return RunError(reason, status)
+
+    # --- After the run ---
+
+    def accept_result(self):
+        self.run_checks(self.source, self.tip, "after")
+        failed = [c["name"] for c in self.result["checks"] if c["after"] != 0]
+        if failed:
+            raise RunError(f"failed checks: {', '.join(failed)}", "check-failed")
+
+    def deliver(self):
+        """Bring the result into the owner's repository as the task branch."""
+        git("fetch", "-q", "--no-tags", "--no-write-fetch-head", str(self.source), self.source_ref)
+        if self.checked_out():
+            raise RunError(f"{self.branch} was checked out during the run")
+        moved = git_try(
+            "update-ref", f"refs/heads/{self.branch}", self.tip, self.owner_commit or NO_OBJECT
+        )
+        if moved.code != 0:
+            raise RunError(f"{self.branch} changed during the run")
+        self.result["branch"] = self.branch
+        self.result["commits"] = git(
+            "log", "--reverse", "--format=%h %s", f"{self.base}..{self.tip}"
+        ).splitlines()
+        if self.pull_request:
+            self.open_pull_request()
+            self.result["next"] = (
+                f".claude/scripts/workflow.sh finish-merge {self.branch} {self.target}"
+            )
+        else:
+            self.result["next"] = (
+                f"git switch {self.target} && git merge --ff-only {self.branch}"
+                f" && git branch -d {self.branch}"
+            )
+
+    def open_pull_request(self):
+        options = []
+        if self.hosting == "gitlab":
+            for option in (
+                "create",
+                f"target={self.target}",
+                "remove_source_branch",
+                f"title={self.title}",
+            ):
+                options += ["-o", f"merge_request.{option}"]
+        # The empty lease: the push is refused if the branch has appeared on origin.
+        ref = f"refs/heads/{self.branch}"
+        pushed = git_try(
+            "push", "-u", f"--force-with-lease={ref}:", *options, "origin", f"{ref}:{ref}",
+            timeout=self.timeout,  # a pre-push hook of the owner may run the tests
+        )  # fmt: skip
+        if pushed.code is None:
+            raise RunError(f"{self.branch} is here, but the push did not end in time")
+        if pushed.code != 0:
+            raise RunError(f"{self.branch} is here, but not pushed: {pushed.err.strip()[-500:]}")
+        log(f"{self.branch} is pushed")
+
+        answer = pushed.err
+        if self.hosting == "github" and shutil.which("gh"):
+            command = [
+                "gh", "pr", "create",
+                "--base", self.target, "--head", self.branch,
+                "--title", self.title, "--body", self.description(),
+            ]  # fmt: skip
+            created = run(command, ROOT, NETWORK_TIMEOUT, git_env())
+            answer = created.out
+            if created.code != 0:
+                self.result["notes"].append(f"gh failed: {created.err.strip()[-300:]}")
+        opened = re.search(r"https?://\S+/(pull|merge_requests)/\d+", answer)
+        if opened:
+            self.result["pull_request"] = opened.group(0)
+        else:
+            # The hosting prints a link that creates the pull request.
+            link = re.search(r"https?://\S+", pushed.err)
+            note = f"{self.branch} is pushed, open the pull request by hand"
+            self.result["notes"].append(f"{note}: {link.group(0)}" if link else note)
+
+    def description(self):
+        # Without the agent's report: it may name local paths.
+        commits = "\n".join(f"- {line}" for line in self.result["commits"])
+        checks = "\n".join(f"- {check['name']}: passed" for check in self.result["checks"])
+        return (
+            f"{self.title}\n\nCommits:\n\n{commits}\n\nChecks:\n\n{checks}\n\n"
+            f"When squashing, keep `Closes-Task: {self.slug}` as the last line."
+        )
+
+    def remove_clones(self):
+        for path in (self.origin, self.work):
+            shutil.rmtree(path, ignore_errors=True)
+        self.result["sandbox"] = None
+
+    def clean_up(self):
+        """Remove what is kept elsewhere: the card in the branch, the script in the log."""
+        self.remove_clones()
+        if self.card_changed and self.same_as_before(self.card_file, self.card_content):
+            if self.card_untracked:
+                self.card_file.unlink()
+            else:
+                # A dirty card would block the merge of the branch that deletes it.
+                git("restore", "--staged", "--worktree", "--", self.card)
+        if self.accept is not None and self.same_as_before(self.accept_file, self.accept):
+            self.accept_file.unlink()
+
+    def same_as_before(self, path, content):
+        if path.exists() and path.read_bytes() == content:
+            return True
+        self.result["notes"].append(f"{path.name} changed during the run, kept as is")
+        return False
+
+    def execute(self):
+        self.lock()
+        self.load_settings()
+        self.load_card()
+        self.load_checks()
+        self.check_login()
+        self.prepare_sandbox()
+        try:
+            self.run_checks(self.origin, self.base, "before", self.judge_before)
+        except BaseException:
+            # The agent did not start: the clones hold nothing to look at.
+            self.remove_clones()
+            raise
+        self.run_agent()
+        self.accept_result()
+        self.deliver()
+        self.result["status"] = "finished"
+        try:
+            self.clean_up()
+        except (RunError, OSError) as error:
+            # A failed clean-up does not undo a delivered task.
+            self.result["notes"].append(f"clean-up failed: {error}")
+
+    def save(self):
+        """Write what could not be on disk while the agent worked, then the result."""
+        if self.agent_stopped and self.accept is not None:
+            (self.run_dir / "accept.sh").write_bytes(self.accept)
+        for name, text in self.check_logs:
+            (self.run_dir / name).write_text(text, encoding="utf-8")
+        self.result["seconds"] = round(time.monotonic() - self.started)
+        text = json.dumps(self.result, ensure_ascii=False, indent=2)
+        # The report may hold half of a surrogate pair, and the locale may not be UTF-8.
+        text = text.encode("utf-8", "replace").decode("utf-8")
+        sys.stdout.reconfigure(encoding="utf-8")
+        (self.run_dir / "result.json").write_text(text + "\n", encoding="utf-8")
+        print(text)
+
+
+def interrupt(number, _frame):
+    # One signal is enough: a second one must not break the clean stop.
+    for name in STOP_SIGNALS:
+        signal.signal(name, signal.SIG_IGN)
+    raise Interrupted(signal.Signals(number).name)
+
+
+def main(arguments):
+    if len(arguments) != 1 or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", arguments[0]):
+        print("Usage: python3 .claude/scripts/runner.py <slug>", file=sys.stderr)
+        return 2
+    for name in STOP_SIGNALS:
+        # nohup ignores SIGHUP on purpose: keep that.
+        if name != signal.SIGHUP or signal.getsignal(name) != signal.SIG_IGN:
+            signal.signal(name, interrupt)
+    runner = Runner(arguments[0])
+    try:
+        runner.execute()
+    except RunError as error:
+        runner.result.update(status=error.status, reason=str(error))
+    except Interrupted as error:
+        # An interrupted clean-up does not undo a delivered task.
+        if runner.result["status"] != "finished":
+            runner.result["status"] = "stopped"
+        runner.result["reason"] = f"the runner got {error}"
+    except Exception as error:  # the calling session waits for the JSON in any case
+        traceback.print_exc()
+        runner.result["reason"] = f"{type(error).__name__}: {error}"
+    runner.save()
+    log(f"{runner.result['status']}: {runner.result['reason'] or runner.branch}")
+    return 0 if runner.result["status"] == "finished" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
