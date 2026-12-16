@@ -8,6 +8,8 @@ One file per decision: `YYYY-MM-DD-<slug>.md`. New decisions – `/record`.
 
 | Date | Decision | Former number |
 | --- | --- | --- |
+| 2026-12-16 | [Сессия запускает Runner только по явной просьбе владельца](2026-12-16-session-starts-runner-on-request.md) | – |
+| 2026-12-16 | [Runner одной задачи живет в шаблоне, диспетчер проектов – отдельно](2026-12-16-runner-in-template.md) | – |
 | 2026-12-16 | [Репозиторий шаблона работает по модели trunk с pull request](2026-12-16-maintainer-trunk-pr.md) | – |
 | 2026-12-12 | [Роадмап генерируется из карточек задач](2026-12-12-roadmap-from-cards.md) | – |
 | 2026-11-26 | [Скиллы в официальном формате Claude Code, правила в `.claude/rules/`](2026-11-26-skills-official-format.md) | ADR-036 |
