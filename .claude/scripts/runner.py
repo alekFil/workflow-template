@@ -10,12 +10,14 @@ and opens a pull request; it never merges.
 
 Settings in .claude/workflow.conf: RUNNER_CHECK (project check, a shell command),
 RUNNER_TIMEOUT (minutes, for the agent and for each check), RUNNER_ISOLATION (none or
-docker) and RUNNER_IMAGE (the image for docker; empty – the default image below). An
-optional <TASKS_DIR>/<slug>.accept.sh checks one task; it must fail before the run.
+docker) and RUNNER_IMAGE (the image for docker; empty – the image the runner builds
+from .claude/runner/Dockerfile). An optional <TASKS_DIR>/<slug>.accept.sh checks one
+task; it must fail before the run.
 
 With RUNNER_ISOLATION=docker the agent and every check run in containers that see only
-the clones of the run. The agent logs in with CLAUDE_CODE_OAUTH_TOKEN (`claude
-setup-token`) from the environment or from TOKEN_FILE.
+the clones of the run, in the Docker network NETWORK. The agent logs in with
+CLAUDE_CODE_OAUTH_TOKEN (`claude setup-token`) from the environment or from
+TOKEN_FILE.
 
 Progress goes to stderr. The result is JSON on stdout and in result.json of the run
 directory. Exit code 0 means status "finished".
@@ -34,6 +36,7 @@ import sys
 import tempfile
 import time
 import traceback
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import NamedTuple
 
@@ -76,21 +79,13 @@ ISOLATIONS = ("none", "docker")
 CONTAINER_HOME = "/home/runner"
 # `docker run` gives this code when Docker itself fails: no image, a bad mount.
 DOCKER_FAILED = 125
-# The default image: what the agent and the checks need. A project image sets its
-# own with RUNNER_IMAGE. The installer puts claude under /root, which the user of the
-# container cannot read, so the file itself is copied out.
-DOCKERFILE = """\
-FROM debian:13-slim
-RUN apt-get update \\
- && apt-get install -y --no-install-recommends \\
-    bash ca-certificates curl git procps python3 \\
- && rm -rf /var/lib/apt/lists/*
-RUN curl -fsSL https://claude.ai/install.sh | bash \\
- && cp -L /root/.local/bin/claude /usr/local/bin/claude \\
- && chmod 755 /usr/local/bin/claude \\
- && rm -rf /root/.local /root/.claude /root/.claude.json
-ENV LANG=C.UTF-8 DISABLE_AUTOUPDATER=1
-"""
+# The build context of the default image, taken from the base commit. A project adds
+# its packages to the Dockerfile there or sets its own image with RUNNER_IMAGE.
+RUNNER_DIR = ".claude/runner"
+# An older default image is rebuilt from scratch: claude in it does not update itself.
+IMAGE_MAX_DAYS = 7
+# Containers of the runner do not share a network with other containers of the server.
+NETWORK = "workflow-runner"
 # Set by a calling git hook, they would point git at the wrong repository.
 GIT_LOCAL = (
     "GIT_DIR",
@@ -225,7 +220,7 @@ def remove_container(name):
         signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
 
 
-def run(command, cwd, timeout, env=None, container=None):
+def run(command, cwd, timeout, env=None, container=None, stdin=subprocess.DEVNULL):
     """Run a command; `container` is the name of the container it starts, if any."""
     # Files, not pipes: a child left behind cannot block the read.
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
@@ -233,7 +228,7 @@ def run(command, cwd, timeout, env=None, container=None):
             command,
             cwd=cwd,
             env=clean_env() if env is None else env,
-            stdin=subprocess.DEVNULL,
+            stdin=stdin,
             stdout=out,
             stderr=err,
             start_new_session=True,
@@ -323,6 +318,28 @@ def read_conf(text):
     }
 
 
+def is_stale(created):
+    """Whether an image made at `created` (RFC 3339, as Docker gives it) is too old.
+
+    An unreadable time counts as fresh: a rebuild on every run is worse.
+    """
+    found = re.fullmatch(
+        r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?(Z|[+-]\d\d:\d\d)", created
+    )
+    if not found:
+        return False
+    zone = "+00:00" if found.group(2) == "Z" else found.group(2)
+    made = datetime.fromisoformat(found.group(1) + zone)
+    return datetime.now(timezone.utc) - made > timedelta(days=IMAGE_MAX_DAYS)
+
+
+def inspect_image(name):
+    """(id, creation time) of an image, or None."""
+    command = ["docker", "image", "inspect", "--format", "{{.Id}} {{.Created}}", name]
+    fields = run(command, ROOT, NETWORK_TIMEOUT).out.split()
+    return (fields[0], fields[1] if len(fields) > 1 else "") if fields else None
+
+
 def card_fields(content):
     fields = {}
     lines = content.decode("utf-8", "replace").splitlines()
@@ -345,6 +362,7 @@ class Runner:
         self.check_logs = []
         self.token = None
         self.image = None
+        self.image_name = None
         self.containers = 0
         self.result = {
             "status": "error",
@@ -407,15 +425,16 @@ class Runner:
                 f"no {TOKEN}: run `claude setup-token`, then set the variable"
                 f" or write the token to {TOKEN_FILE}"
             )
+        self.prepare_network()
         self.prepare_image()
 
     def check_login(self):
         command, env, name = self.contained(["claude", "auth", "status"], "/", agent=True)
         status = run(command, ROOT, NETWORK_TIMEOUT, env, name)
         if name and status.code == DOCKER_FAILED:
-            raise RunError(f"docker cannot run {self.image}: {status.err.strip()[-300:]}")
+            raise RunError(f"docker cannot run {self.image_name}: {status.err.strip()[-300:]}")
         if name and status.code in (126, 127):
-            raise RunError(f"the image {self.image} has no claude")
+            raise RunError(f"the image {self.image_name} has no claude")
         try:
             logged_in = json.loads(status.out).get("loggedIn")
         except ValueError:
@@ -433,25 +452,93 @@ class Runner:
         except OSError as error:
             raise RunError(f"cannot read {TOKEN_FILE}: {error}") from None
 
+    def prepare_network(self):
+        """The network NETWORK, created if missing."""
+        inspect = ["docker", "network", "inspect", NETWORK]
+        if run(inspect, ROOT, NETWORK_TIMEOUT).code == 0:
+            return
+        command = ["docker", "network", "create", "--label", "workflow-runner", NETWORK]
+        created = run(command, ROOT, NETWORK_TIMEOUT)
+        # A parallel run may have created it first.
+        if created.code != 0 and run(inspect, ROOT, NETWORK_TIMEOUT).code != 0:
+            answer = "no answer" if created.code is None else created.err.strip()[-300:]
+            raise RunError(f"docker cannot create the network {NETWORK}: {answer}")
+
     def prepare_image(self):
-        """The image of RUNNER_IMAGE, pulled if missing, or the default one, built once."""
+        """The image of RUNNER_IMAGE, pulled if missing, or the default one.
+
+        Containers start by a tag of this run: a rebuild by a parallel run does not
+        change the image between the checks before and after this run, and Docker does
+        not remove an image while it has a tag.
+        """
+        if self.conf["RUNNER_IMAGE"]:
+            self.image_name = self.conf["RUNNER_IMAGE"]
+            found = inspect_image(self.image_name)
+            if not found:
+                found = self.make_image(["docker", "pull", self.image_name])
+        else:
+            found = self.default_image()
+        tag = f"workflow-runner-run:{self.run_dir.name}"
+        tagged = run(["docker", "tag", found[0], tag], ROOT, NETWORK_TIMEOUT)
+        if tagged.code != 0:
+            answer = "no answer" if tagged.code is None else tagged.err.strip()[-300:]
+            raise RunError(f"docker cannot tag {self.image_name}: {answer}")
+        self.image = tag
+
+    def release_image(self):
+        """Remove the tag of this run: an image a rebuild replaced goes with it."""
+        if self.image:
+            run(["docker", "image", "rm", self.image], ROOT, NETWORK_TIMEOUT)
+
+    def default_image(self):
+        """Build RUNNER_DIR of the base commit, tagged by its tree: an edit rebuilds it."""
+        # The colon syntax takes the rest as a path: no ^{tree} after it.
+        found = git_try("rev-parse", "--verify", "--quiet", f"{self.base}:{RUNNER_DIR}")
+        tree = found.out.strip() if found.code == 0 else None
+        if not tree or blob(self.base, f"{RUNNER_DIR}/Dockerfile") is None:
+            raise RunError(
+                f"{RUNNER_DIR}/Dockerfile is not in {self.target}: commit it or set RUNNER_IMAGE"
+            )
+        self.image_name = f"workflow-runner:{tree[:12]}"
+        old = inspect_image(self.image_name)
+        if old and not is_stale(old[1]):
+            return old
         with tempfile.TemporaryDirectory() as folder:
-            if self.conf["RUNNER_IMAGE"]:
-                self.image = self.conf["RUNNER_IMAGE"]
-                command = ["docker", "pull", self.image]
-            else:
-                digest = hashlib.sha256(DOCKERFILE.encode()).hexdigest()[:12]
-                self.image = f"workflow-runner:{digest}"
-                (Path(folder) / "Dockerfile").write_text(DOCKERFILE)
-                command = ["docker", "build", "-t", self.image, folder]
-            if run(["docker", "image", "inspect", self.image], ROOT, NETWORK_TIMEOUT).code == 0:
-                return
-            log(f"docker {command[1]} {self.image}")
-            done = run(command, ROOT, self.timeout)
+            context = Path(folder) / "context.tar"
+            self.git_local("archive", "--format=tar", "-o", str(context), tree)
+            # Every build is from scratch: cached layers of an older build would keep an
+            # old claude under a new creation time.
+            command = ["docker", "build", "-t", self.image_name, "--pull", "--no-cache", "-"]
+            with open(context, "rb") as stdin:
+                try:
+                    made = self.make_image(command, stdin)
+                except RunError:
+                    if not old:
+                        raise
+                    # The old image still works: a run must not fail without the network.
+                    self.result["notes"].append(
+                        f"the rebuild of {self.image_name} failed, the old image is used:"
+                        " see image-build.log"
+                    )
+                    return old
+        if old:
+            # Fails while a parallel run holds its tag: that run removes it at the end.
+            run(["docker", "image", "rm", old[0]], ROOT, NETWORK_TIMEOUT)
+        return made
+
+    def make_image(self, command, stdin=subprocess.DEVNULL):
+        """Pull or build the image: its (id, creation time)."""
+        action = command[1]
+        log(f"docker {action} {self.image_name}")
+        done = run(command, ROOT, self.timeout, stdin=stdin)
         (self.run_dir / "image-build.log").write_text(done.out + done.err, encoding="utf-8")
         if done.code != 0:
             how = "did not end in time" if done.code is None else f"failed ({done.code})"
-            raise RunError(f"docker {command[1]} of {self.image} {how}: see image-build.log")
+            raise RunError(f"docker {action} of {self.image_name} {how}: see image-build.log")
+        found = inspect_image(self.image_name)
+        if not found:
+            raise RunError(f"docker has no image {self.image_name} after the {action}")
+        return found
 
     def contained(self, command, workdir, mounts=(), agent=False):
         """The command, its environment and its container name, by RUNNER_ISOLATION.
@@ -470,6 +557,7 @@ class Runner:
             "--name", name, "--label", f"workflow-runner={self.run_dir.name}",
             "--user", f"{os.getuid()}:{os.getgid()}",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+            "--network", NETWORK,
             "--tmpfs", f"{CONTAINER_HOME}:rw,exec,mode=1777",
             "-e", f"HOME={CONTAINER_HOME}",
             "-w", str(workdir),
@@ -1009,6 +1097,10 @@ def main(arguments):
     except Exception as error:  # the calling session waits for the JSON in any case
         traceback.print_exc()
         runner.result["reason"] = f"{type(error).__name__}: {error}"
+    try:
+        runner.release_image()
+    except Exception as error:  # the result matters more than a tag left behind
+        runner.result["notes"].append(f"the image tag is not removed: {error}")
     runner.save()
     log(f"{runner.result['status']}: {runner.result['reason'] or runner.branch}")
     return 0 if runner.result["status"] == "finished" else 1
