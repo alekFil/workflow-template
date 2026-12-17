@@ -42,7 +42,7 @@ if sys.argv[1:3] == ["auth", "status"]:
     sys.exit(0)
 
 state = pathlib.Path(os.environ["FAKE_STATE"])
-(state / "started").write_text(" ".join(sys.argv[1:]))
+(state / "started").write_text(json.dumps(sys.argv[1:]))
 slug = sys.argv[2].split()[1]
 branch = f"feature/{slug}"
 card = f".context/tasks/{slug}.md"
@@ -341,6 +341,14 @@ class RunnerTest(unittest.TestCase):
         )
         self.assertEqual(self.git("branch", "--list", BRANCH), "")
         self.assertEqual(self.git("show", f"{self.target}:greeting.txt"), "hello")
+
+    def test_agent_knows_the_runner(self):
+        """/go learns that the runner delivers the branch, so its report does not
+        speak about the pull request."""
+        self.make_repo()
+        self.run_runner()
+        command = json.loads((self.state / "started").read_text())
+        self.assertEqual(command[:2], ["-p", f"/go {SLUG} --runner"])
 
     def test_branch_with_plan(self):
         self.make_repo()
