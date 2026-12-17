@@ -4,9 +4,9 @@
     python3 .claude/scripts/runner.py <slug>
 
 The runner is a plain program, not an agent. It clones the repository into a
-sandbox, runs `claude -p "/go <slug>"` there, checks the result in a fresh clone and
-brings the task branch back. With MERGE_MODE=pr it also pushes the branch and opens
-a pull request; it never merges.
+sandbox, runs `claude -p "/go <slug> --runner"` there, checks the result in a fresh
+clone and brings the task branch back. With MERGE_MODE=pr it also pushes the branch
+and opens a pull request; it never merges.
 
 Settings in .claude/workflow.conf: RUNNER_CHECK (project check, a shell command) and
 RUNNER_TIMEOUT (minutes, for the agent and for each check). An optional
@@ -569,17 +569,22 @@ class Runner:
             return "the result does not contain the base commit"
         return None
 
+    @property
+    def prompt(self):
+        # --runner: /go pushes the branch but leaves the delivery to the runner.
+        return f"/go {self.slug} --runner"
+
     def run_agent(self):
         """Run /go until the task is finished, the agent stops or the time is over."""
         command = [
-            "claude", "-p", f"/go {self.slug}",
+            "claude", "-p", self.prompt,
             "--permission-mode", "auto",
             "--permission-prompts", "none",
             "--strict-mcp-config",
             "--output-format", "stream-json", "--verbose",
         ]  # fmt: skip
         self.result["log"] = str(self.log_file)
-        log(f"/go {self.slug}, log: {self.log_file}")
+        log(f"{self.prompt}, log: {self.log_file}")
         deadline = time.monotonic() + self.timeout
         last = None
         with open(self.log_file, "wb") as out, open(self.log_file, "rb") as events:

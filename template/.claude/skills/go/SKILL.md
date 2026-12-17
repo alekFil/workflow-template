@@ -2,7 +2,7 @@
 name: go
 description: "Run a discussed task end to end without stopping: plan, implement, polish, verify, commit, close. Only on the owner's explicit /go."
 disable-model-invocation: true
-argument-hint: "[task | next N]"
+argument-hint: "[task | next N] [--runner]"
 ---
 
 # /go
@@ -24,6 +24,9 @@ Settings – `.claude/workflow.conf`; cards – `.claude/rules/artifacts.md`; br
 
 - `<slug>` or a phrase – the task to run; none – the current task card.
 - `next N` – a chain of the first N open cards, see «Chain» below.
+- `--runner` – the runner (`.claude/scripts/runner.py`) runs this `/go` in a sandbox
+  and delivers the branch itself: it pushes it and opens the pull request. Changes
+  step 8 and the report; everything else stays the same.
 
 ## Chain – `next N`
 
@@ -80,6 +83,12 @@ report which cards went without a discussion.
 8. **Close.** Run `.claude/skills/close/SKILL.md`. In `MERGE_MODE=pr` the run ends
    with an open pull request and a running watcher; on `MERGED` finish pass 2 right
    away.
+
+   With `--runner`: run steps 1–5 of `/close` and stop there. In `MERGE_MODE=pr`
+   step 5 ends with the push to `origin` of the sandbox, as step 5 prescribes: the
+   runner takes the branch from there. Do not run `gh pr create`, do not give a link
+   to create the pull request, do not start `watch-merge`, never run pass 2. Move
+   the ADR candidates of the card into the report.
 9. **Report** (format below).
 
 ## Decision rule – forks the discussion did not cover
@@ -115,3 +124,7 @@ In the communication language (`CLAUDE.md` → Language), by
 - "Decided without you" – decisions taken by the rule above, or "none";
 - ADR candidates, or "none";
 - what remains for the owner: push, release, review, steps outside this machine.
+
+With `--runner` the report does not say whether a pull request exists or whether the
+branch is merged: the run cannot know it. It says that the runner delivers the
+branch, and what remains for the owner leaves out push and the pull request.
