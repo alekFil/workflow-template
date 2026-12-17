@@ -20,7 +20,7 @@ Ask Claude: "Read CLAUDE.md and help me fill in the remaining placeholders".
 | `{LAYER_*}` / `{TECH_*}` | `CLAUDE.md` | Stack table rows | `Backend` / `FastAPI` |
 | `{ARCHITECTURE_RULES}` | `CLAUDE.md` | Key constraints Claude must follow | `Business logic not in routers.` |
 | `{STATE_STORAGE}` | `CLAUDE.md` | Where application state lives | `Redis` |
-| `{RUNTIME_SETUP}` | `CLAUDE.md` | Dev commands: install, run, test | `uv sync` / `uv run pytest` |
+| `{RUNTIME_SETUP}` | `CLAUDE.md` | Dev commands: install, run, test | `uv sync` / `uv run pytest`; no `pyproject.toml`: `uv venv` / `uv pip install -r requirements.txt` |
 | `{CODE_CONVENTIONS}` | `CLAUDE.md` | Style and naming rules, commit format | `Type hints everywhere.` |
 | `{PROJECT_LAYOUT}` | `CLAUDE.md` | Project-specific components (logical map) | `` `src/` – source `` |
 | Purpose, users, principles, non-goals, boundary | `docs/product.md` | What the product is and is not | See inline guidance |

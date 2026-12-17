@@ -89,4 +89,6 @@ Edit:
 - `bash scripts/tests/install-docs.sh && python3 scripts/tests/test_runner.py` проходят.
 
 ### Changes along the way
-- –
+- Проверка длины строк исключает строки таблиц: `markdown-conventions.md` не
+  переносит таблицы. Строка `{RUNTIME_SETUP}` в `template/WORKFLOW.md` длиннее
+  88 символов, как 21 строка этого файла до задачи.
