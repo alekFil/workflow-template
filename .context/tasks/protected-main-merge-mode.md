@@ -1,6 +1,6 @@
 ---
 title: "Защищенный main и режим слияния"
-status: next
+status: rejected
 priority: 15
 created: 2026-11-28
 ---
@@ -21,3 +21,8 @@ GitLab «Allowed to push: No one», ruleset GitHub «Require a pull request».
 - Подсказка установщика при выборе режима слияния: агент не знает о защите
   без API хостинга, выбор делает владелец.
 - Оба слоя.
+
+## Reason
+
+2026-12-17, `/roadmap`: merged into `hosting-setup-reference` – совет в
+`branching.md` и справка в `SETUP.md` выходят одним изменением.

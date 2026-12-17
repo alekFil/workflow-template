@@ -1,6 +1,6 @@
 ---
 title: "Агент не обещает отменить запись на GitHub"
-status: next
+status: rejected
 priority: 7
 created: 2026-11-27
 ---
@@ -16,3 +16,8 @@ created: 2026-11-27
 отмены неизвестен, агент так и пишет.
 
 Связано с `upstream-reference-guard`. Изменение идет в оба слоя.
+
+## Reason
+
+2026-12-17, `/roadmap`: merged into `upstream-reference-guard` – одно правило о
+публикации в профиле `contribution`.

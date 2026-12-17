@@ -3,6 +3,7 @@ title: "Демо: одна сессия от /architect до /close"
 status: next
 priority: 5
 created: 2026-11-26
+depends: easy-entry
 ---
 
 # Демо: одна сессия от /architect до /close
