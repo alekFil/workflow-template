@@ -46,8 +46,12 @@ Tell the owner the chosen path in one sentence. The owner can change it.
    - then it reads the script and names gaps: a missing check, a wrong check, a bad
      solution the script accepts.
 5. **Fix.** Verify each finding: confirmed or rejected, one sentence why. Fix the
-   script. Run it again on the current code (must fail) and, when you can build one
-   in a temporary copy, on a good solution (must pass).
+   script. Run it again on the current code: it must fail.
+
+   Build a good solution in a temporary copy only when it takes a few lines and a few
+   minutes; the script must pass on it. Otherwise skip it: a larger solution is the
+   task itself. If the run ends with `check-failed`, read the diff first: the script
+   may be wrong.
 6. **Ask the owner.** Show the checks in plain words, grouped: what must appear, what
    must stay, what only a person can judge in the diff. Add what the second opinion
    found, the decisions of step 1, and what the run does: pushes the branch, opens a
