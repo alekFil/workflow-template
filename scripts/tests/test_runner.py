@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Checks .claude/scripts/runner.py with a fake claude and a fake gh.
+"""Checks .claude/scripts/runner.py with a fake claude, a fake gh and a fake docker.
 
 No network, no subscription usage. Usage: python3 scripts/tests/test_runner.py
+With WT_DOCKER_TESTS=1 one more test runs real containers: it needs Docker and, for
+the first build of its image, the network.
 """
 import json
 import os
@@ -43,6 +45,7 @@ if sys.argv[1:3] == ["auth", "status"]:
 
 state = pathlib.Path(os.environ["FAKE_STATE"])
 (state / "started").write_text(json.dumps(sys.argv[1:]))
+(state / "env").write_text(json.dumps(dict(os.environ)))
 slug = sys.argv[2].split()[1]
 branch = f"feature/{slug}"
 card = f".context/tasks/{slug}.md"
@@ -68,7 +71,10 @@ def limit(status):
 
 
 def work():
-    pathlib.Path("greeting.txt").write_text("bye\n" if mode == "wrong" else "hello\n")
+    text = "bye\n" if mode == "wrong" else "hello\n"
+    if mode == "commits-token":
+        text += os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "") + "\n"
+    pathlib.Path("greeting.txt").write_text(text)
     git("add", "greeting.txt")
     git("commit", "-q", "-m", "feat: greeting")
 
@@ -106,6 +112,12 @@ elif mode == "odd-report":
     work()
     close()
     result("\u0433\u043e\u0442\u043e\u0432\u043e \ud83d")
+elif mode == "prints-token":
+    token = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "")
+    emit(type="user", text=f"CLAUDE_CODE_OAUTH_TOKEN={token}")
+    work()
+    close()
+    result(f"my token is {token}")
 elif mode == "hang":
     child()
     time.sleep(300)
@@ -147,6 +159,144 @@ else:
     time.sleep(300)
 '''
 
+# Plays `docker`: a container is the command run here with only the variables given
+# by -e, the PATH of the "image" (FAKE_IMAGE_PATH) and the FAKE_* settings of the test.
+FAKE_DOCKER = r'''#!/usr/bin/env python3
+import json, os, pathlib, signal, subprocess, sys
+
+state = pathlib.Path(os.environ["FAKE_STATE"])
+containers = state / "containers"
+images = state / "images"
+for folder in (containers, images):
+    folder.mkdir(exist_ok=True)
+mode = os.environ.get("FAKE_DOCKER", "")
+args = sys.argv[1:]
+with open(state / "docker.jsonl", "a") as calls:
+    calls.write(json.dumps(args) + "\n")
+
+
+def image_file(name):
+    return images / name.replace("/", "_").replace(":", "_")
+
+
+if args[0] == "version":
+    sys.exit("Cannot connect to the Docker daemon" if mode == "down" else 0)
+if args[:2] == ["image", "inspect"]:
+    sys.exit(0 if image_file(args[2]).exists() else 1)
+if args[0] in ("build", "pull"):
+    image_file(args[2] if args[0] == "build" else args[1]).write_text("")
+    sys.exit(0)
+if args[:2] == ["rm", "-f"]:
+    record = containers / args[2]
+    if not record.exists():
+        sys.exit(f"No such container: {args[2]}")
+    try:
+        os.killpg(int(record.read_text()), signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    record.unlink()
+    sys.exit(0)
+assert args[0] == "run", args
+
+env, workdir, name, index = {}, "/", None, 1
+while args[index].startswith("-"):
+    flag = args[index]
+    if flag in ("--rm", "--init"):
+        index += 1
+        continue
+    value = args[index + 1]
+    index += 2
+    if flag == "--name":
+        name = value
+    elif flag == "-w":
+        workdir = value
+    elif flag == "-e":
+        key, separator, text = value.partition("=")
+        if separator:
+            env[key] = text
+        elif key in os.environ:
+            env[key] = os.environ[key]
+command = args[index + 1:]
+if mode == "broken-" + command[0]:
+    sys.exit(125)
+if mode == "no-claude" and command[0] == "claude":
+    sys.exit(127)
+env.update({key: value for key, value in os.environ.items() if key.startswith("FAKE_")})
+env.update(PATH=os.environ["FAKE_IMAGE_PATH"], FAKE_IN_CONTAINER=name)
+process = subprocess.Popen(command, cwd=workdir, env=env, start_new_session=True)
+(containers / name).write_text(str(process.pid))
+signal.signal(signal.SIGTERM, lambda *_: process.send_signal(signal.SIGTERM))
+code = process.wait()
+(containers / name).unlink(missing_ok=True)
+sys.exit(code)
+'''
+
+# On the host in the docker isolation: the runner must not start it.
+HOST_CLAUDE = """#!/bin/sh
+touch "$FAKE_STATE/host-claude"
+exit 1
+"""
+TOKEN_VALUE = "sk-ant-oat01-fake-token"
+DOCKER_CONF = "RUNNER_ISOLATION=docker\n"
+
+# Plays `claude` in a real container: looks around, writes what it found to
+# probe.json in the task branch, and closes the task like /go.
+PROBE_CLAUDE = r'''#!/usr/bin/env python3
+import json, os, pathlib, subprocess, sys, time
+
+if sys.argv[1:3] == ["auth", "status"]:
+    print(json.dumps({"loggedIn": bool(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"))}))
+    sys.exit(0)
+slug = sys.argv[2].split()[1]
+card = pathlib.Path(f".context/tasks/{slug}.md")
+text = card.read_text()
+if "mode: hang" in text:
+    time.sleep(300)
+owner_home = text.split("owner-home: ")[1].split()[0]
+run_dir = str(pathlib.Path.cwd().parent)
+seen = []
+for folder, names, files in os.walk(owner_home):
+    for name in names + files:
+        path = os.path.join(folder, name)
+        # The way down to the run directory is there, nothing else.
+        if not run_dir.startswith(path + "/"):
+            seen.append(path)
+    names[:] = [name for name in names if run_dir.startswith(os.path.join(folder, name) + "/")]
+paths = [line.split(": ")[1] for line in text.splitlines() if line.startswith("absent: ")]
+probe = {
+    "owner_files": seen,
+    "run_dir": sorted(os.listdir(run_dir)),
+    "present": [path for path in paths if os.path.lexists(path)],
+    "env": sorted(os.environ),
+}
+pathlib.Path("probe.json").write_text(json.dumps(probe, indent=1))
+pathlib.Path("greeting.txt").write_text("hello\n")
+for command in (
+    ["add", "probe.json", "greeting.txt"],
+    ["commit", "-q", "-m", "feat: greeting"],
+    ["rm", "-q", str(card)],
+    ["commit", "-q", "-m", f"chore: close task {slug}", "-m", f"Closes-Task: {slug}"],
+    ["push", "-q", "-u", "origin", f"feature/{slug}"],
+):
+    subprocess.run(["git", *command], check=True)
+print(json.dumps({"type": "system", "subtype": "init", "apiKeySource": "none"}))
+print(json.dumps({"type": "result", "is_error": False, "result": "done"}), flush=True)
+'''
+
+PROBE_IMAGE = """\
+FROM debian:13-slim
+RUN apt-get update \\
+ && apt-get install -y --no-install-recommends bash git procps python3 \\
+ && rm -rf /var/lib/apt/lists/*
+COPY claude /usr/local/bin/claude
+"""
+# The task check of the real container: the token and Docker stay outside.
+PROBE_ACCEPT = """set -e
+grep -q hello greeting.txt
+test -z "${CLAUDE_CODE_OAUTH_TOKEN-}"
+test ! -e /var/run/docker.sock
+"""
+
 FAKE_GH = r'''#!/usr/bin/env python3
 import os, pathlib, sys
 pathlib.Path(os.environ["FAKE_STATE"], "gh").write_text("\n".join(sys.argv[1:]))
@@ -167,6 +317,7 @@ class RunnerTest(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="wt-runner-"))
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.state = self.tmp / "state"
+        self.cache = self.tmp / "cache"
         self.state.mkdir()
         bin_dir = self.tmp / "bin"
         bin_dir.mkdir()
@@ -181,7 +332,7 @@ class RunnerTest(unittest.TestCase):
         }
         self.env.update(
             PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-            XDG_CACHE_HOME=str(self.tmp / "cache"),
+            XDG_CACHE_HOME=str(self.cache),
             FAKE_STATE=str(self.state),
             PYTHONDONTWRITEBYTECODE="1",
         )
@@ -255,7 +406,7 @@ class RunnerTest(unittest.TestCase):
         self.assertTrue(out, err)
         result = json.loads(out)
         self.assertEqual(process.returncode, 0 if result["status"] == "finished" else 1, err)
-        saved = list((self.tmp / "cache/workflow-runner").glob("*/*/result.json"))
+        saved = list((self.cache / "workflow-runner").glob("*/*/result.json"))
         self.assertIn(result, [json.loads(path.read_text()) for path in saved])
         return result
 
@@ -286,6 +437,42 @@ class RunnerTest(unittest.TestCase):
 
     def run_dir(self, result):
         return Path(result["log"]).parent
+
+    def use_docker(self, token=True):
+        """The docker isolation: claude only in the image, the owner's secrets outside."""
+        image_bin = self.tmp / "image-bin"
+        image_bin.mkdir()
+        (self.bin / "claude").rename(image_bin / "claude")
+        (self.bin / "claude").write_text(HOST_CLAUDE)
+        (self.bin / "docker").write_text(FAKE_DOCKER)
+        for name in ("claude", "docker"):
+            (self.bin / name).chmod(0o755)
+        self.env.update(
+            FAKE_IMAGE_PATH=f"{image_bin}{os.pathsep}{os.environ['PATH']}",
+            XDG_CONFIG_HOME=str(self.tmp / "config"),
+            GH_TOKEN="gh-secret",
+            SSH_AUTH_SOCK=str(self.tmp / "agent.sock"),
+        )
+        if token:
+            self.env["CLAUDE_CODE_OAUTH_TOKEN"] = TOKEN_VALUE
+
+    def docker_calls(self):
+        path = self.state / "docker.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def containers(self):
+        """{name: command} of every `docker run`."""
+        found = {}
+        for args in self.docker_calls():
+            if args[0] == "run":
+                found[args[args.index("--name") + 1]] = args
+        return found
+
+    def assert_no_containers(self):
+        left = list((self.state / "containers").glob("*"))
+        self.assertEqual(left, [], "a container is left")
+        removed = {args[2] for args in self.docker_calls() if args[:2] == ["rm", "-f"]}
+        self.assertEqual(set(self.containers()), removed)
 
     # --- Success ---
 
@@ -419,6 +606,175 @@ class RunnerTest(unittest.TestCase):
                 self.make_repo(**options)
                 self.assertEqual(len(self.run_runner()["checks"]), 1)
 
+    # --- Docker ---
+
+    def test_docker(self):
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker()
+        result = self.run_runner()
+        self.assertFalse((self.state / "host-claude").exists(), "claude ran on the host")
+        env = json.loads((self.state / "env").read_text())
+        self.assertTrue(env["FAKE_IN_CONTAINER"])
+        self.assertEqual(env["HOME"], "/home/runner")
+        self.assertEqual(env["CLAUDE_CODE_OAUTH_TOKEN"], TOKEN_VALUE)
+        for name in ("GH_TOKEN", "SSH_AUTH_SOCK", "XDG_CACHE_HOME"):
+            self.assertNotIn(name, env)
+
+        containers = self.containers()
+        commands = [args[args.index("--init") :] for args in containers.values()]
+        # auth status, the checks before, the agent, the checks after.
+        self.assertEqual(len(containers), 6, commands)
+        allowed = (str(self.run_dir(result)), tempfile.gettempdir())
+        for args in containers.values():
+            self.assertIn(f"{os.getuid()}:{os.getgid()}", args)
+            self.assertNotIn(TOKEN_VALUE, json.dumps(args))
+            mounts = [args[i + 1].split(":")[0] for i, a in enumerate(args) if a == "-v"]
+            for mount in mounts:
+                self.assertTrue(mount.startswith(allowed), mount)
+            with_token = "CLAUDE_CODE_OAUTH_TOKEN" in args
+            self.assertEqual(with_token, "claude" in args, args)
+        self.assert_no_containers()
+        self.check_next(result, "pr")
+
+    def test_docker_image(self):
+        """A missing default image is built, a missing named one pulled, a ready one used."""
+        for image, ready, expected in (
+            ("", False, [["build"]]),
+            ("registry.example/team/image:1", False, [["pull", "registry.example/team/image:1"]]),
+            ("ready:1", True, []),
+        ):
+            with self.subTest(image=image, ready=ready):
+                self.setUp()
+                self.make_repo(extra=f"{DOCKER_CONF}RUNNER_IMAGE={image}\n")
+                self.use_docker()
+                if ready:
+                    (self.state / "images").mkdir()
+                    (self.state / "images/ready_1").write_text("")
+                self.run_runner()
+                made = [args for args in self.docker_calls() if args[0] in ("build", "pull")]
+                self.assertEqual([args[: len(e)] for args, e in zip(made, expected)], expected)
+                self.assertEqual(len(made), len(expected))
+                for args in self.containers().values():
+                    self.assertIn(image or "workflow-runner:", " ".join(args))
+
+    def test_docker_token_file(self):
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker(token=False)
+        token_file = self.tmp / "config/workflow-runner/claude-token"
+        token_file.parent.mkdir(parents=True)
+        token_file.write_text(TOKEN_VALUE + "\n")
+        self.run_runner()
+        env = json.loads((self.state / "env").read_text())
+        self.assertEqual(env["CLAUDE_CODE_OAUTH_TOKEN"], TOKEN_VALUE)
+
+    def test_docker_refusals(self):
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker(token=False)
+        self.assert_refused("claude setup-token")
+        self.env["CLAUDE_CODE_OAUTH_TOKEN"] = TOKEN_VALUE
+        self.assert_refused("docker is not available", FAKE_DOCKER="down")
+        self.assert_refused("has no claude", FAKE_DOCKER="no-claude")
+        self.assert_refused("docker cannot run", FAKE_DOCKER="broken-claude")
+        self.assertFalse((self.state / "host-claude").exists())
+        self.assert_no_containers()
+
+    def test_docker_identity_from_the_environment(self):
+        """Git takes the owner's name from variables the container does not get."""
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker()
+        self.git("config", "--unset", "user.name")
+        self.git("config", "--unset", "user.email")
+        self.env["GIT_CONFIG_GLOBAL"] = str(self.tmp / "no-gitconfig")
+        for role in ("AUTHOR", "COMMITTER"):
+            self.env[f"GIT_{role}_NAME"] = "Owner"
+            self.env[f"GIT_{role}_EMAIL"] = "owner@example.com"
+        self.run_runner()
+        self.assertEqual(self.git("log", "-1", "--format=%ae", BRANCH), "owner@example.com")
+
+    def test_unknown_isolation(self):
+        self.make_repo(extra="RUNNER_ISOLATION=podman\n")
+        self.assert_refused("RUNNER_ISOLATION=podman is unknown")
+
+    def test_docker_fails_in_a_check(self):
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker()
+        result = self.assert_refused("docker cannot run the task check", FAKE_DOCKER="broken-bash")
+        self.assertIsNone(result["sandbox"])
+
+    def test_docker_token_is_hidden(self):
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker()
+        result = self.run_runner("prints-token")
+        self.assertEqual(result["report"], "my token is ***")
+        log = Path(result["log"]).read_text()
+        self.assertNotIn(TOKEN_VALUE, log)
+        self.assertIn("CLAUDE_CODE_OAUTH_TOKEN=***", log)
+        saved = (self.run_dir(result) / "result.json").read_text()
+        self.assertNotIn(TOKEN_VALUE, saved)
+
+    def test_docker_token_in_commits(self):
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker()
+        self.run_runner("commits-token", "error", "contain CLAUDE_CODE_OAUTH_TOKEN")
+        self.assertEqual(self.git("branch", "--list", BRANCH), "")
+
+    def test_real_docker(self):
+        if os.environ.get("WT_DOCKER_TESTS") != "1":
+            self.skipTest("set WT_DOCKER_TESTS=1")
+        # The owner's home with the secrets the container must not see. The run
+        # directory lies in its .cache, as in a real run.
+        home = self.tmp / "home"
+        for secret in (".ssh/id_ed25519", ".config/gh/hosts.yml", ".claude/settings.json"):
+            (home / secret).parent.mkdir(parents=True)
+            (home / secret).write_text("secret\n")
+        build = self.tmp / "image"
+        build.mkdir()
+        (build / "Dockerfile").write_text(PROBE_IMAGE)
+        (build / "claude").write_text(PROBE_CLAUDE)
+        (build / "claude").chmod(0o755)
+        image = "wt-runner-probe:test"
+        built = subprocess.run(["docker", "build", "-q", "-t", image, str(build)],
+                               capture_output=True, text=True)
+        self.assertEqual(built.returncode, 0, built.stderr)
+        del self.env["XDG_CACHE_HOME"]
+        self.cache = home / ".cache"
+        self.env.update(
+            HOME=str(home),
+            CLAUDE_CODE_OAUTH_TOKEN=TOKEN_VALUE,
+            GH_TOKEN="gh-secret",
+            SSH_AUTH_SOCK=str(home / "agent.sock"),
+        )
+        absent = [str(home / ".ssh"), str(home / ".config/gh"), str(home / ".claude"),
+                  str(Path.home()), "/var/run/docker.sock", "/run/docker.sock"]
+        card = CARD_TEXT + f"\nowner-home: {home}\n" + "".join(f"absent: {p}\n" for p in absent)
+
+        for mode in ("", "hang"):
+            with self.subTest(mode=mode):
+                for folder in (self.tmp / "my repo", self.tmp / "remote.git"):
+                    shutil.rmtree(folder, ignore_errors=True)
+                self.make_repo(timeout="0.1" if mode else "1",
+                               extra=f"{DOCKER_CONF}RUNNER_IMAGE={image}\n")
+                (self.repo / ACCEPT).write_text(PROBE_ACCEPT)
+                (self.repo / CARD).write_text(card + (f"mode: {mode}\n" if mode else ""))
+                result = self.run_runner(expect="timeout" if mode else "finished")
+                run_dir = self.run_dir(result)
+                self.assertTrue(str(run_dir).startswith(str(home / ".cache")))
+                left = subprocess.run(
+                    ["docker", "ps", "-aq", "--filter", f"label=workflow-runner={run_dir.name}"],
+                    capture_output=True, text=True, check=True,
+                ).stdout
+                self.assertEqual(left, "", "a container is left")
+                if not mode:
+                    probe = json.loads(self.git("show", f"{BRANCH}:probe.json"))
+                    self.assertEqual(probe["owner_files"], [str(run_dir)])
+                    self.assertEqual(probe["run_dir"], ["origin.git", "work"])
+                    self.assertEqual(probe["present"], [])
+                    self.assertNotIn("GH_TOKEN", probe["env"])
+                    self.assertNotIn("SSH_AUTH_SOCK", probe["env"])
+                    self.assertIn("CLAUDE_CODE_OAUTH_TOKEN", probe["env"])
+                    # Files of the container belong to the owner: the runner removed them.
+                    self.assertFalse((run_dir / "work").exists())
+
     # --- The agent does not finish ---
 
     def test_failed_acceptance(self):
@@ -439,9 +795,16 @@ class RunnerTest(unittest.TestCase):
         self.run_runner("keeps-card", "stopped", "card is not deleted")
 
     def test_timeout(self):
-        self.make_repo(timeout="0.05")
-        self.run_runner("hang", "timeout")
-        self.assert_child_stopped()
+        for docker in (False, True):
+            with self.subTest(docker=docker):
+                self.setUp()
+                self.make_repo(timeout="0.05", extra=DOCKER_CONF if docker else "")
+                if docker:
+                    self.use_docker()
+                self.run_runner("hang", "timeout")
+                self.assert_child_stopped()
+                if docker:
+                    self.assert_no_containers()
 
     def test_limit(self):
         self.make_repo()
@@ -487,15 +850,22 @@ class RunnerTest(unittest.TestCase):
         self.assert_child_stopped()
 
     def test_interrupted_while_the_agent_stops(self):
-        self.make_repo()
-        process = self.start("stubborn")
-        self.wait_for_child()
-        # The task is finished, and the runner waits for the agent to exit.
-        time.sleep(3)
-        process.send_signal(signal.SIGTERM)
-        self.assertEqual(self.finish(process)["status"], "stopped")
-        self.assertFalse(is_running((self.state / "agent").read_text()))
-        self.assert_child_stopped()
+        for docker in (False, True):
+            with self.subTest(docker=docker):
+                self.setUp()
+                self.make_repo(extra=DOCKER_CONF if docker else "")
+                if docker:
+                    self.use_docker()
+                process = self.start("stubborn")
+                self.wait_for_child()
+                # The task is finished, and the runner waits for the agent to exit.
+                time.sleep(3)
+                process.send_signal(signal.SIGTERM)
+                self.assertEqual(self.finish(process)["status"], "stopped")
+                self.assertFalse(is_running((self.state / "agent").read_text()))
+                self.assert_child_stopped()
+                if docker:
+                    self.assert_no_containers()
 
     # --- Refusals before the run ---
 
@@ -688,15 +1058,18 @@ def run_parallel():
     def run_one(name):
         result = unittest.TestResult()
         RunnerTest(name).run(result)
-        return name, result.failures + result.errors
+        return name, result.failures + result.errors, result.skipped
 
-    failed = 0
+    failed = skipped = 0
     with ThreadPoolExecutor(max_workers=8) as pool:
-        for name, problems in pool.map(run_one, names):
+        for name, problems, skips in pool.map(run_one, names):
             failed += bool(problems)
+            skipped += bool(skips)
             for _, text in problems:
                 print(f"FAIL: {name}\n{text}", file=sys.stderr)
-    print(f"{'FAILED' if failed else 'OK'}: {len(names)} tests, {failed} failed")
+    print(
+        f"{'FAILED' if failed else 'OK'}: {len(names)} tests, {failed} failed, {skipped} skipped"
+    )
     return 1 if failed else 0
 
 
