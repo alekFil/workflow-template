@@ -27,7 +27,8 @@
 - `docs/decisions/` – ADR по файлу на решение и сгенерированный `README.md`.
   Решения до 2026-11-26 несут `legacy-id: ADR-NNN`.
 - `.claude/workflow.conf` – `PROFILE=project`, `BRANCH_MODEL=trunk`,
-  `MERGE_MODE=pr`, `LEAD=auto`, `RUNNER_ISOLATION=docker`.
+  `MERGE_MODE=pr`, `LEAD=auto`, `RUNNER_ISOLATION=none`: задачи этого репозитория
+  меняют сам Runner, и агенту нужен Docker.
 - `.claude/rules/` – правила workflow и текста; плюс `no-placeholder-leaks.md`.
 - `.claude/skills/<name>/SKILL.md` – 18 скиллов, копии шаблонных; `organize` свой,
   `lead` отличается путем к `WORKFLOW.md`.
