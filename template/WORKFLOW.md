@@ -162,13 +162,28 @@ The agent logs in with a token of your subscription:
 The token goes only into the container of the agent, not into the checks, the image or
 the log. The runner stops with `error` without the token or without Docker.
 
-The default image has `claude`, git, Python and bash. The runner builds it at the first
-run as `workflow-runner:<hash>`. To update `claude` in it, delete the image with
-`docker rmi`. Set `RUNNER_IMAGE` to use your own image: it needs `claude`, git,
-`python3` and bash in `PATH`.
+The runner builds the image from `.claude/runner/Dockerfile`: `claude`, git, Python
+and bash. Add the packages of your project to this file, for example Node or uv. Put
+files for `COPY` next to it: the directory `.claude/runner/` is the build context.
 
-Containers use the default Docker network: the agent reaches the Anthropic API and
-package registries. On a timeout or a stop signal the runner removes its containers.
+- The runner takes the directory from the integration branch, not from the working
+  copy: commit an edit before the run.
+- The tag is `workflow-runner:<hash>` of the directory. An edit of any file in it
+  gives a new image.
+- An image older than 7 days is rebuilt with `--pull --no-cache`, so `claude` and the
+  packages stay current. If the rebuild fails, the run uses the old image and says so
+  in `notes`.
+- A new installation of the template replaces `.claude/runner/`: carry your edits
+  over.
+
+Set `RUNNER_IMAGE` to use a ready image instead: it needs `claude`, git, `python3` and
+bash in `PATH`. Then the runner does not build or update anything.
+
+Containers work in the Docker network `workflow-runner`, which the runner creates. They
+do not see other containers of the server, for example databases of other projects.
+Containers of runs that go at the same time share this network and see each other.
+The agent reaches the Anthropic API and package registries. On a timeout or a stop
+signal the runner removes its containers.
 
 ## Typical workday
 
