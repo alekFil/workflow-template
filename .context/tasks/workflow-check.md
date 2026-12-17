@@ -1,7 +1,7 @@
 ---
 title: "workflow.sh check: перечни скиллов и совпадение слоев"
 status: next
-priority: 17
+priority: 3
 created: 2026-12-12
 ---
 

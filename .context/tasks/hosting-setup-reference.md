@@ -28,4 +28,16 @@ created: 2026-11-28
 - Squash merge сохраняет трейлер `Closes-Task:` последней строкой, иначе
   `workflow.sh done` пропустит задачу (уже в `branching.md`, сослаться).
 
-Связано: `protected-main-merge-mode`, `pr-tool`.
+Защищенный `main` (из `protected-main-merge-mode`): `BRANCH_MODEL=trunk` с
+`MERGE_MODE=local` несовместим с защитой `main` от push. `/close` сливает ветку в
+`main` локально, а push владельца отклоняет защита: GitLab «Allowed to push: No one»,
+ruleset GitHub «Require a pull request». В dev-модели проблемы нет, если `dev` не
+защищен: задачи сливаются в `dev` локально, `dev` → `main` идет через pull request.
+
+- `.claude/rules/branching.md`: если `main` защищен от push, выбери
+  `BRANCH_MODEL=dev` или `MERGE_MODE=pr`.
+- Подсказка установщика при выборе режима слияния: агент не знает о защите без API
+  хостинга, выбор делает владелец.
+- Оба слоя.
+
+Связано: `pr-tool`.
