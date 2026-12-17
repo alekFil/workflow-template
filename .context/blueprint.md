@@ -87,7 +87,7 @@
 /next или /task → /architect (план в карточке на feature/<slug>) → /check-plan → /commit
 → /dev → /commit → /close (Closes-Task, merge или pull request)
 короткий путь: /go
-без участия владельца: runner.py <slug> → клон → claude -p "/go <slug>" → приемка
+без участия владельца: runner.py <slug> → клон → claude -p "/go <slug> --runner" → приемка
 в новом клоне → feature/<slug> в репозитории владельца → pull request
 ```
 
