@@ -84,7 +84,7 @@ Edit:
 - `git diff --quiet main -- .claude/skills/close template/.claude/skills/close`
   дает код 0.
 - `grep -c -- '--runner' .claude/skills/go/SKILL.md` дает не меньше 3.
-- `awk 'NR > 6 && length > 88' .claude/skills/go/SKILL.md` пуст; `grep -c '—'` по
+- `awk 'NR > 6 && length > 88' .claude/skills/go/SKILL.md` пуст; `grep -cP '\x{2014}'` по
   измененным файлам дает 0.
 
 ### Changes along the way
