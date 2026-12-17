@@ -87,11 +87,17 @@ Rules in `.claude/rules/` load automatically:
 ## Environment and commands
 
 {RUNTIME_SETUP}
-{Example for Python/uv:}
+{Example for Python/uv with `pyproject.toml`:}
 {| Command | Purpose |}
 {| --- | --- |}
 {| `uv sync` | Install dependencies |}
 {| `uv run pytest` | Run tests |}
+
+{Example for Python/uv with `requirements.txt` only:}
+{| `uv venv` | Create `.venv` |}
+{| `uv pip install -r requirements.txt` | Install dependencies |}
+{Not `python3 -m venv`: without the system package `python3-venv` there is no}
+{`ensurepip`, and installing that package needs `sudo`.}
 
 {Example for Node:}
 {| `npm install` | Install dependencies |}
