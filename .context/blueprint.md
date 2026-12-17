@@ -27,9 +27,10 @@
 - `docs/decisions/` – ADR по файлу на решение и сгенерированный `README.md`.
   Решения до 2026-11-26 несут `legacy-id: ADR-NNN`.
 - `.claude/workflow.conf` – `PROFILE=project`, `BRANCH_MODEL=trunk`,
-  `MERGE_MODE=pr`.
+  `MERGE_MODE=pr`, `LEAD=auto`, `RUNNER_ISOLATION=docker`.
 - `.claude/rules/` – правила workflow и текста; плюс `no-placeholder-leaks.md`.
-- `.claude/skills/<name>/SKILL.md` – 17 скиллов, копии шаблонных, кроме `organize`.
+- `.claude/skills/<name>/SKILL.md` – 18 скиллов, копии шаблонных; `organize` свой,
+  `lead` отличается путем к `WORKFLOW.md`.
 - `.claude/scripts/workflow.sh`, `runner.py` – копии шаблонных скриптов.
 - `.context/blueprint.md` – этот файл; `.context/tasks/` – карточки задач;
   `.context/status.md` – генерируется `/report`, не в git.
@@ -44,7 +45,7 @@
 - `CLAUDE.md` с плейсхолдерами, `WORKFLOW.md` – справочник владельца.
 - `docs/product.md` – заготовка; `docs/decisions/README.md` – пустой индекс.
 - `.claude/workflow.conf` – плейсхолдеры `{BRANCH_MODEL}`, `{MERGE_MODE}`; остальные
-  ключи установщик переписывает по профилю.
+  ключи установщик переписывает по профилю. `LEAD=manual`, `RUNNER_ISOLATION=none`.
 - `.claude/rules/`: `artifacts`, `adr-discipline`, `branching`, `profiles`,
   `skill-boundaries`, `text-conventions`, `markdown-conventions` (`paths:
   **/*.md`), `technical-text-style`, пример `no-dead-code`.
@@ -52,11 +53,15 @@
   `lead`, `polish` (с `rules-format.md`), `commit`, `close`, `report`, `sync`,
   `summary`, `retro`, `roadmap`, `organize`, `writing-style`. У скиллов, меняющих git
   или решения, и у переключателей режимов – `disable-model-invocation: true`.
-  Исключение – `lead`: он меняет git только после «да» владельца.
+  Исключение – `lead`: Claude запускает его сам только при `LEAD=auto`, git он
+  меняет только после «да» владельца.
 - `.claude/scripts/workflow.sh` – `tasks`, `roadmap`, `done`, `adr-index`, `bootstrap`;
   для pull request – `hosting`, `merge-state`, `watch-merge`, `finish-merge`.
 - `.claude/scripts/runner.py` – выполняет одну карточку через `/go` в песочнице,
-  проводит приемку и возвращает ветку задачи.
+  проводит приемку и возвращает ветку задачи. При `RUNNER_ISOLATION=docker` агент и
+  каждая проверка работают в своих контейнерах Docker. Образ по умолчанию `runner.py`
+  собирает сам, `RUNNER_IMAGE` задает образ проекта. Агент входит по токену
+  `claude setup-token`.
 - `.context/blueprint.md` – заготовка устройства; `tasks/`, `discussions/`,
   `history/`, `notes/` – пустые.
 - `.gitignore` – `notes/`, `status.md`, локальные настройки.
@@ -87,8 +92,10 @@
 /next или /task → /architect (план в карточке на feature/<slug>) → /check-plan → /commit
 → /dev → /commit → /close (Closes-Task, merge или pull request)
 короткий путь: /go
-без участия владельца: runner.py <slug> → клон → claude -p "/go <slug> --runner" → приемка
-в новом клоне → feature/<slug> в репозитории владельца → pull request
+без участия владельца: /lead → карточка, *.accept.sh, второе мнение → «да» владельца
+→ runner.py <slug> → клон → claude -p "/go <slug> --runner" (при docker – в контейнере)
+→ приемка в новом клоне (при docker – в контейнере без токена) → feature/<slug>
+→ pull request → разбор лидером
 ```
 
 ### 3.2 Мейнтейнинг шаблона
@@ -115,5 +122,7 @@ request. Установщик берет шаблон из `main`, поэтом�
 workflow.sh adr-index → docs/decisions/README.md
 workflow.sh tasks / roadmap / done → next, task, roadmap, report, retro
 .claude/workflow.conf, карточка, *.accept.sh → runner.py → /go, workflow.sh hosting
+LEAD в workflow.conf → CLAUDE.md, lead
+Docker, ~/.config/workflow-runner/claude-token → runner.py (RUNNER_ISOLATION=docker)
 scripts/install.sh → template/, workflow.sh bootstrap
 ```
