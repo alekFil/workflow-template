@@ -86,7 +86,8 @@ Depends on: Runner из `runner-single-task`, `/go --runner` из `runner-go-rep
    получает новый файл. Основа – `debian:13-slim`, пакеты `bash`, `ca-certificates`,
    `curl`, `git`, `procps`, `python3`. Официальный установщик `claude` работает под
    root, затем `cp -L` копирует сам файл в `/usr/local/bin/claude` с правами 755:
-   ссылка в `/root` недоступна пользователю контейнера. `ENV LANG=C.UTF-8 DISABLE_AUTOUPDATER=1`. Тег –
+   ссылка в `/root` недоступна пользователю контейнера.
+   `ENV LANG=C.UTF-8 DISABLE_AUTOUPDATER=1`. Тег –
    `workflow-runner:<12 знаков sha256 текста>`. Если образа нет, Runner собирает его
    и пишет журнал сборки в `image-build.log` каталога запуска. Если задан
    `RUNNER_IMAGE` и образа нет локально, Runner выполняет `docker pull`. Сборка и
@@ -201,6 +202,15 @@ Edit:
 - `/check-plan`: код 125 Docker, замена токена в журнале и проверка коммитов,
   установка `claude` через `cp -L`, таймаут сборки, тест с Docker не пропускается,
   проверка образа командой Runner, раскладка `HOME` в тесте с Docker.
+- `/code-review`: Runner ищет токен в коммитах до приемки, а не после. Иначе
+  контейнеры проверки получают закоммиченный токен. Поиск идет по `git log -p -m
+  --text`: он видит коммиты слияния и двоичные файлы.
+- `/code-review`: при `docker` Runner берет имя и почту автора из
+  `git var GIT_AUTHOR_IDENT`, если их нет в `git config`. В контейнере нет
+  переменных владельца и записи в `/etc/passwd`, поэтому `git commit` агента
+  без этого падает.
+- `/polish`: `check_login` проверяет вход одной командой для обоих способов;
+  подготовку токена и образа выполняет отдельный шаг `prepare_isolation`.
 - `.context/blueprint.md` описывает поток Runner без Docker. Файл курируемый: правка
   идет через `/sync` после задачи.
 
