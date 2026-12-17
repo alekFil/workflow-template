@@ -112,6 +112,10 @@ python3 .claude/scripts/runner.py <slug>
 You can also ask Claude to start it for a task you name: `/lead` prepares the run. It
 needs Python 3.9 or newer, `PROFILE=project` and the workflow files in git.
 
+With `LEAD=auto` in `.claude/workflow.conf` Claude takes every request in plain words
+through `/lead`. The default `manual` keeps the classic path: `/lead` runs only when
+you type it.
+
 Before the run:
 
 1. Set `RUNNER_CHECK` in `.claude/workflow.conf`, for example `'pytest -q'`, and commit
