@@ -8,9 +8,14 @@ sandbox, runs `claude -p "/go <slug> --runner"` there, checks the result in a fr
 clone and brings the task branch back. With MERGE_MODE=pr it also pushes the branch
 and opens a pull request; it never merges.
 
-Settings in .claude/workflow.conf: RUNNER_CHECK (project check, a shell command) and
-RUNNER_TIMEOUT (minutes, for the agent and for each check). An optional
-<TASKS_DIR>/<slug>.accept.sh checks one task; it must fail before the run.
+Settings in .claude/workflow.conf: RUNNER_CHECK (project check, a shell command),
+RUNNER_TIMEOUT (minutes, for the agent and for each check), RUNNER_ISOLATION (none or
+docker) and RUNNER_IMAGE (the image for docker; empty – the default image below). An
+optional <TASKS_DIR>/<slug>.accept.sh checks one task; it must fail before the run.
+
+With RUNNER_ISOLATION=docker the agent and every check run in containers that see only
+the clones of the run. The agent logs in with CLAUDE_CODE_OAUTH_TOKEN (`claude
+setup-token`) from the environment or from TOKEN_FILE.
 
 Progress goes to stderr. The result is JSON on stdout and in result.json of the run
 directory. Exit code 0 means status "finished".
@@ -50,6 +55,8 @@ CONF_DEFAULTS = {
     "TASKS_DIR": ".context/tasks",
     "RUNNER_CHECK": "",
     "RUNNER_TIMEOUT": "45",
+    "RUNNER_ISOLATION": "none",
+    "RUNNER_IMAGE": "",
 }
 # Variables that move the run away from the owner's subscription login.
 FOREIGN_AUTH = (
@@ -60,6 +67,30 @@ FOREIGN_AUTH = (
     "CLAUDE_CODE_USE_VERTEX",
 )
 TOKEN = "CLAUDE_CODE_OAUTH_TOKEN"
+TOKEN_FILE = (
+    Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    / "workflow-runner"
+    / "claude-token"
+)
+ISOLATIONS = ("none", "docker")
+CONTAINER_HOME = "/home/runner"
+# `docker run` gives this code when Docker itself fails: no image, a bad mount.
+DOCKER_FAILED = 125
+# The default image: what the agent and the checks need. A project image sets its
+# own with RUNNER_IMAGE. The installer puts claude under /root, which the user of the
+# container cannot read, so the file itself is copied out.
+DOCKERFILE = """\
+FROM debian:13-slim
+RUN apt-get update \\
+ && apt-get install -y --no-install-recommends \\
+    bash ca-certificates curl git procps python3 \\
+ && rm -rf /var/lib/apt/lists/*
+RUN curl -fsSL https://claude.ai/install.sh | bash \\
+ && cp -L /root/.local/bin/claude /usr/local/bin/claude \\
+ && chmod 755 /usr/local/bin/claude \\
+ && rm -rf /root/.local /root/.claude /root/.claude.json
+ENV LANG=C.UTF-8 DISABLE_AUTOUPDATER=1
+"""
 # Set by a calling git hook, they would point git at the wrong repository.
 GIT_LOCAL = (
     "GIT_DIR",
@@ -182,7 +213,20 @@ class Done(NamedTuple):
     err: str
 
 
-def run(command, cwd, timeout, env=None):
+def remove_container(name):
+    """Stopping `docker run` does not stop its container: remove it by name."""
+    if not name:
+        return
+    # A stop signal must not break the removal; it comes right after it.
+    blocked = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+    try:
+        run(["docker", "rm", "-f", name], ROOT, NETWORK_TIMEOUT)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
+
+
+def run(command, cwd, timeout, env=None, container=None):
+    """Run a command; `container` is the name of the container it starts, if any."""
     # Files, not pipes: a child left behind cannot block the read.
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         process = subprocess.Popen(
@@ -202,6 +246,8 @@ def run(command, cwd, timeout, env=None):
         except BaseException:
             ProcessTree(process).stop()
             raise
+        finally:
+            remove_container(container)
         texts = []
         for stream in (out, err):
             stream.seek(0)
@@ -297,6 +343,9 @@ class Runner:
         self.started = time.monotonic()
         self.agent_stopped = False
         self.check_logs = []
+        self.token = None
+        self.image = None
+        self.containers = 0
         self.result = {
             "status": "error",
             "task": slug,
@@ -335,23 +384,105 @@ class Runner:
         except OSError:
             raise RunError(f"another runner already works on {self.slug}") from None
 
-    def check_login(self):
-        for name in FOREIGN_AUTH:
-            if os.environ.get(name):
-                raise RunError(f"{name} is set: the run would not use the subscription")
+    def prepare_isolation(self):
+        """The tools, the token and, for docker, the image."""
         # Without ps the runner could not stop the agent.
-        for tool in ("claude", "ps"):
+        for tool in ("docker" if self.isolation == "docker" else "claude", "ps"):
             if not shutil.which(tool):
                 raise RunError(f"{tool} is not installed")
-        status = run(
-            ["claude", "auth", "status"], ROOT, NETWORK_TIMEOUT, clean_env(keep_token=True)
-        )
+        if self.isolation == "none":
+            for name in FOREIGN_AUTH:
+                if os.environ.get(name):
+                    raise RunError(f"{name} is set: the run would not use the subscription")
+            self.token = os.environ.get(TOKEN) or None
+            return
+        # Only the token goes into a container, not the rest of this environment.
+        done = run(["docker", "version", "--format", "{{.Server.Version}}"], ROOT, NETWORK_TIMEOUT)
+        if done.code != 0:
+            answer = "no answer" if done.code is None else done.err.strip()[-300:]
+            raise RunError(f"docker is not available: {answer}")
+        self.token = os.environ.get(TOKEN) or self.read_token()
+        if not self.token:
+            raise RunError(
+                f"no {TOKEN}: run `claude setup-token`, then set the variable"
+                f" or write the token to {TOKEN_FILE}"
+            )
+        self.prepare_image()
+
+    def check_login(self):
+        command, env, name = self.contained(["claude", "auth", "status"], "/", agent=True)
+        status = run(command, ROOT, NETWORK_TIMEOUT, env, name)
+        if name and status.code == DOCKER_FAILED:
+            raise RunError(f"docker cannot run {self.image}: {status.err.strip()[-300:]}")
+        if name and status.code in (126, 127):
+            raise RunError(f"the image {self.image} has no claude")
         try:
             logged_in = json.loads(status.out).get("loggedIn")
         except ValueError:
             logged_in = False
         if not logged_in:
-            raise RunError("claude is not logged in: run `claude auth login`")
+            how = "check the token" if name else "run `claude auth login`"
+            raise RunError(f"claude is not logged in: {how}")
+
+    @staticmethod
+    def read_token():
+        try:
+            return TOKEN_FILE.read_text().strip() or None
+        except FileNotFoundError:
+            return None
+        except OSError as error:
+            raise RunError(f"cannot read {TOKEN_FILE}: {error}") from None
+
+    def prepare_image(self):
+        """The image of RUNNER_IMAGE, pulled if missing, or the default one, built once."""
+        with tempfile.TemporaryDirectory() as folder:
+            if self.conf["RUNNER_IMAGE"]:
+                self.image = self.conf["RUNNER_IMAGE"]
+                command = ["docker", "pull", self.image]
+            else:
+                digest = hashlib.sha256(DOCKERFILE.encode()).hexdigest()[:12]
+                self.image = f"workflow-runner:{digest}"
+                (Path(folder) / "Dockerfile").write_text(DOCKERFILE)
+                command = ["docker", "build", "-t", self.image, folder]
+            if run(["docker", "image", "inspect", self.image], ROOT, NETWORK_TIMEOUT).code == 0:
+                return
+            log(f"docker {command[1]} {self.image}")
+            done = run(command, ROOT, self.timeout)
+        (self.run_dir / "image-build.log").write_text(done.out + done.err, encoding="utf-8")
+        if done.code != 0:
+            how = "did not end in time" if done.code is None else f"failed ({done.code})"
+            raise RunError(f"docker {command[1]} of {self.image} {how}: see image-build.log")
+
+    def contained(self, command, workdir, mounts=(), agent=False):
+        """The command, its environment and its container name, by RUNNER_ISOLATION.
+
+        A container sees only the mounts, (path, "rw" or "ro") each at its own path:
+        the clone keeps the address of its origin. Of the environment it gets HOME
+        and, for the agent, the token, passed by name so that it is not in the
+        arguments.
+        """
+        if self.isolation == "none":
+            return command, clean_env(keep_token=agent), None
+        self.containers += 1
+        name = f"workflow-runner-{os.getpid()}-{self.containers}"
+        docker = [
+            "docker", "run", "--rm", "--init",
+            "--name", name, "--label", f"workflow-runner={self.run_dir.name}",
+            "--user", f"{os.getuid()}:{os.getgid()}",
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+            "--tmpfs", f"{CONTAINER_HOME}:rw,exec,mode=1777",
+            "-e", f"HOME={CONTAINER_HOME}",
+            "-w", str(workdir),
+        ]  # fmt: skip
+        for path, mode in mounts:
+            if ":" in str(path):
+                raise RunError(f"docker cannot mount a path with a colon: {path}")
+            docker += ["-v", f"{path}:{path}:{mode}"]
+        env = clean_env()
+        if agent:
+            docker += ["-e", TOKEN]
+            env[TOKEN] = self.token
+        return [*docker, self.image, *command], env, name
 
     def load_settings(self):
         try:
@@ -389,6 +520,9 @@ class Runner:
             self.timeout = float(self.conf["RUNNER_TIMEOUT"]) * 60
         except ValueError:
             raise RunError("RUNNER_TIMEOUT is not a number") from None
+        self.isolation = self.conf["RUNNER_ISOLATION"] or "none"
+        if self.isolation not in ISOLATIONS:
+            raise RunError(f"RUNNER_ISOLATION={self.isolation} is unknown: use none or docker")
         if self.pull_request:
             command = ["bash", ".claude/scripts/workflow.sh", "hosting"]
             self.hosting = run(command, ROOT, NETWORK_TIMEOUT).out.strip()
@@ -489,9 +623,15 @@ class Runner:
                 script = Path(folder) / "accept.sh"
                 script.write_bytes(self.accept)
                 command = ["bash", str(script)]
-            done = run(command, checkout, self.timeout)
+            command, env, name = self.contained(
+                command, checkout, [(checkout, "rw"), (folder, "ro")]
+            )
+            done = run(command, checkout, self.timeout, env, name)
         check[stage] = "timeout" if done.code is None else done.code
         self.check_logs.append((f"check-{check['name']}-{stage}.log", done.out + done.err))
+        if name and done.code == DOCKER_FAILED:
+            # Not a verdict of the check: it did not run.
+            raise RunError(f"docker cannot run the {check['name']} check: see its log")
         return check[stage]
 
     def run_checks(self, source, commit, stage, judge=lambda check, code: None):
@@ -534,10 +674,20 @@ class Runner:
         # /close pushes with options when HOSTING=gitlab.
         git("config", "receive.advertisePushOptions", "true", cwd=self.origin)
         self.git_local("clone", "-q", str(self.origin), str(self.work))
+        identity = {}
+        if self.isolation == "docker":
+            # A container has neither the variables nor the passwd entry git could
+            # take the identity from: give it the one git uses here.
+            ident = git_try("var", "GIT_AUTHOR_IDENT").out.strip()
+            found = re.fullmatch(r"(.*) <(.*)> \d+ [+-]\d{4}", ident)
+            if found:
+                identity = dict(zip(("user.name", "user.email"), found.groups()))
         for key in ("user.name", "user.email"):
             done = git_try("config", key)
             if done.code == 0:
-                git("config", key, done.out.strip(), cwd=self.work)
+                identity[key] = done.out.strip()
+            if identity.get(key):
+                git("config", key, identity[key], cwd=self.work)
         if self.owner_commit:
             ref = f"refs/heads/{self.branch}"
             git("fetch", "-q", str(ROOT), f"{ref}:{ref}", cwd=self.work)
@@ -583,6 +733,9 @@ class Runner:
             "--strict-mcp-config",
             "--output-format", "stream-json", "--verbose",
         ]  # fmt: skip
+        command, env, name = self.contained(
+            command, self.work, [(self.work, "rw"), (self.origin, "rw")], agent=True
+        )
         self.result["log"] = str(self.log_file)
         log(f"{self.prompt}, log: {self.log_file}")
         deadline = time.monotonic() + self.timeout
@@ -591,7 +744,7 @@ class Runner:
             process = subprocess.Popen(
                 command,
                 cwd=self.work,
-                env=clean_env(keep_token=True),
+                env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=out,
                 stderr=subprocess.STDOUT,
@@ -616,6 +769,8 @@ class Runner:
                         if reason is None:
                             return
                         if exited:
+                            if name and process.returncode == DOCKER_FAILED:
+                                raise RunError("docker cannot run the agent: see the log")
                             raise self.agent_error("stopped", reason, last)
                     if time.monotonic() > deadline:
                         reason = f"no finished task in {self.timeout / 60:g} min"
@@ -623,8 +778,22 @@ class Runner:
                     tree.refresh()
                     time.sleep(POLL)
             finally:
-                tree.stop()
-                self.agent_stopped = True
+                try:
+                    tree.stop()
+                finally:
+                    remove_container(name)
+                    self.agent_stopped = True
+                    self.hide_token(self.log_file)
+
+    def mask(self, text):
+        """The agent may print its environment: nothing the runner keeps shows the token."""
+        return text.replace(self.token, "***") if self.token else text
+
+    def hide_token(self, path):
+        if self.token and path.exists():
+            text = path.read_text(encoding="utf-8", errors="surrogateescape")
+            if self.token in text:
+                path.write_text(self.mask(text), encoding="utf-8", errors="surrogateescape")
 
     def read_event(self, line):
         """Note the facts of one log line; return it if it is a result."""
@@ -660,6 +829,17 @@ class Runner:
         failed = [c["name"] for c in self.result["checks"] if c["after"] != 0]
         if failed:
             raise RunError(f"failed checks: {', '.join(failed)}", "check-failed")
+
+    def check_secret(self):
+        """The branch goes to the hosting: it must not carry the token."""
+        if not self.token:
+            return
+        commits = f"{self.base}..{self.tip}"
+        history = self.git_local(
+            "log", "-p", "-m", "--text", "--format=%B", commits, cwd=self.source
+        )
+        if self.token in history:
+            raise RunError(f"the commits of the task contain {TOKEN}")
 
     def deliver(self):
         """Bring the result into the owner's repository as the task branch."""
@@ -765,6 +945,7 @@ class Runner:
         self.load_settings()
         self.load_card()
         self.load_checks()
+        self.prepare_isolation()
         self.check_login()
         self.prepare_sandbox()
         try:
@@ -774,6 +955,8 @@ class Runner:
             self.remove_clones()
             raise
         self.run_agent()
+        # Before the checks: their containers must not get the token either.
+        self.check_secret()
         self.accept_result()
         self.deliver()
         self.result["status"] = "finished"
@@ -788,9 +971,9 @@ class Runner:
         if self.agent_stopped and self.accept is not None:
             (self.run_dir / "accept.sh").write_bytes(self.accept)
         for name, text in self.check_logs:
-            (self.run_dir / name).write_text(text, encoding="utf-8")
+            (self.run_dir / name).write_text(self.mask(text), encoding="utf-8")
         self.result["seconds"] = round(time.monotonic() - self.started)
-        text = json.dumps(self.result, ensure_ascii=False, indent=2)
+        text = self.mask(json.dumps(self.result, ensure_ascii=False, indent=2))
         # The report may hold half of a surrogate pair, and the locale may not be UTF-8.
         text = text.encode("utf-8", "replace").decode("utf-8")
         sys.stdout.reconfigure(encoding="utf-8")
