@@ -51,6 +51,7 @@ run only when you type them; the rest Claude may also start on a matching reques
 | `/check-plan` | `[slug]` | A fresh agent rechecks the plan of a card; Claude verifies each finding |
 | `/record` | `[decision]` | Record an ADR in `docs/decisions/` – only you start it |
 | `/dev` | `[note]` | Implement the plan of the current card on its branch |
+| `/lead` | `[request]` or `[slug]` | From your words to a pull request: card, acceptance script, second opinion, your «yes», runner, review |
 | `/go` | `[task]` or `next N` | After the discussion: plan, `/check-plan`, code, polish, verify with `/code-review`, commit, close – without stops |
 | `/polish` | `[path]`, `--staged` or `--all` | Clean up generated code – built-in `simplify` + rules from `.claude/rules/` |
 | `/commit` | `[--force] [what to include]` | Show diff → wait for confirmation (`--force` – no wait) → commit |
@@ -108,8 +109,8 @@ a pull request. It never merges.
 python3 .claude/scripts/runner.py <slug>
 ```
 
-You can also ask Claude to start it for a task you name. It needs Python 3.9 or newer,
-`PROFILE=project` and the workflow files in git.
+You can also ask Claude to start it for a task you name: `/lead` prepares the run. It
+needs Python 3.9 or newer, `PROFILE=project` and the workflow files in git.
 
 Before the run:
 

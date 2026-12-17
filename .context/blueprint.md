@@ -49,9 +49,10 @@
   `skill-boundaries`, `text-conventions`, `markdown-conventions` (`paths:
   **/*.md`), `technical-text-style`, пример `no-dead-code`.
 - `.claude/skills/`: `architect`, `check-plan`, `next`, `task`, `record`, `dev`, `go`,
-  `polish` (с `rules-format.md`), `commit`, `close`, `report`, `sync`, `summary`, `retro`,
-  `roadmap`, `organize`, `writing-style`. У скиллов, меняющих git или решения, и у
-  переключателей режимов – `disable-model-invocation: true`.
+  `lead`, `polish` (с `rules-format.md`), `commit`, `close`, `report`, `sync`,
+  `summary`, `retro`, `roadmap`, `organize`, `writing-style`. У скиллов, меняющих git
+  или решения, и у переключателей режимов – `disable-model-invocation: true`.
+  Исключение – `lead`: он меняет git только после «да» владельца.
 - `.claude/scripts/workflow.sh` – `tasks`, `roadmap`, `done`, `adr-index`, `bootstrap`;
   для pull request – `hosting`, `merge-state`, `watch-merge`, `finish-merge`.
 - `.claude/scripts/runner.py` – выполняет одну карточку через `/go` в песочнице,

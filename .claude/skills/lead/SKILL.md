@@ -1,0 +1,114 @@
+---
+name: lead
+description: "Lead a task from the owner's plain words to a pull request: card, acceptance script, second opinion, the owner's go-ahead, runner, review of the result. Use when the owner asks in plain words for a change in this project or names a card to do, or types /lead."
+argument-hint: "[request | slug]"
+---
+
+# /lead
+
+The lead session takes a request of the owner in plain words and brings it to a pull
+request, or to a task branch with `MERGE_MODE=local`. The session sets the task,
+prepares the acceptance, starts the runner and checks the result. An agent in the
+runner sandbox writes the code. The owner decides; the session does the rest.
+
+Settings – `.claude/workflow.conf`; cards and acceptance scripts –
+`.claude/rules/artifacts.md`; branches – `.claude/rules/branching.md`; the runner –
+`template/WORKFLOW.md`, section «Runner».
+
+## Arguments
+
+- A request in plain words, or the slug of a card.
+- None – ask the owner what should change.
+
+## Choose the path
+
+| Path | When |
+| --- | --- |
+| Runner | Code, and any result a script can check |
+| By hand | Text the owner judges: skills, rules, cards, documents |
+
+Tell the owner the chosen path in one sentence. The owner can change it.
+
+## Runner path
+
+1. **Clarify.** Ask only what cannot be decided without the owner. Take the rest by
+   the option you would recommend and list it in step 6.
+2. **Card.** Write the card `<TASKS_DIR>/<slug>.md` or complete it. Quote the request
+   of the owner word for word. Name what must change, what must stay, and what is out
+   of scope. Leave the card uncommitted on the integration branch: the runner takes it
+   as the first commit of the task branch.
+3. **Acceptance script.** Write `<TASKS_DIR>/<slug>.accept.sh` by the rules below.
+   Run it on the current code: it must fail, and fail on the points the task is for.
+4. **Second opinion.** Start one fresh agent with the `Agent` tool:
+   `subagent_type: general-purpose`, never `fork`. It edits nothing in the repository
+   and may build variants in a temporary copy outside it. Two steps:
+   - it gets the card only and lists its own checks;
+   - then it reads the script and names gaps: a missing check, a wrong check, a bad
+     solution the script accepts.
+5. **Fix.** Verify each finding: confirmed or rejected, one sentence why. Fix the
+   script. Run it again on the current code (must fail) and, when you can build one
+   in a temporary copy, on a good solution (must pass).
+6. **Ask the owner.** Show the checks in plain words, grouped: what must appear, what
+   must stay, what only a person can judge in the diff. Add what the second opinion
+   found, the decisions of step 1, and what the run does: pushes the branch, opens a
+   pull request with `MERGE_MODE=pr`, uses the subscription. End with the question.
+   Without an explicit «yes» the runner does not start.
+7. **Run.** On the integration branch, from the repository root, in the background
+   (Bash with `run_in_background`):
+
+   ```bash
+   python3 .claude/scripts/runner.py <slug>
+   ```
+
+   Do not poll: the notification comes when the runner exits. Read the JSON result.
+8. **Review.** Read the diff of the task branch, the `report` of the agent, its
+   decisions and what it did not check. Check here what can be checked here. Read the
+   places only a person can judge. Where the report contradicts the JSON (push, pull
+   request, status), the JSON is right.
+9. **Report.** Status, the pull request link, the decisions of the agent, your review,
+   the use of the limits (`rate_limit`). Then:
+   - `MERGE_MODE=pr`: start `.claude/scripts/workflow.sh watch-merge <branch> <target>`
+     in the background. On `MERGED` run the command from `next` and report.
+   - `MERGE_MODE=local`: the command in `next` merges the branch. Run it only after
+     the owner agrees.
+
+If the run fails, name the status, the `reason` and the options. The log and the
+sandbox are in `~/.cache/workflow-runner/`. A repeated run also needs the owner's
+«yes».
+
+## Acceptance rules
+
+- The script checks the result, not the way: the agent chooses the solution.
+- Before the run the script fails, and fails on the points the task is for.
+- The script also checks what must not change: files of the owner, neighbor modes.
+- The script prints one line per check, so the reason of a failure is visible.
+- The agent does not see the script: the card holds neither its text nor its path.
+- The script decides "passed or not". Never call a failed task done.
+
+## By hand path
+
+1. Write or complete the card as in step 2 of the runner path.
+2. Create `feature/<slug>` from the integration branch and make the change.
+3. Run the project checks for the touched parts.
+4. Show the owner the diff in plain words, the key text quoted. End with the question.
+5. After an explicit «yes»: commit by `.claude/skills/commit/SKILL.md` and close by
+   `.claude/skills/close/SKILL.md`. The «yes» covers this task only.
+
+A by hand task gets no acceptance script and no second opinion: the owner reads the
+result.
+
+## Messages to the owner
+
+The owner may read from a phone.
+
+- Short messages; one screen for the list of checks.
+- No wide tables; lists instead.
+- A question to the owner stands alone in the last paragraph and names the action.
+
+## Constraints
+
+- Do only the tasks the owner asked for or named. Never pick a task yourself.
+- Never merge a pull request and never push `main`, `dev` or tags.
+- Never weaken the acceptance script after the run to accept a result.
+- Decisions that may deserve an ADR go to the report as ADR candidates
+  (`.claude/rules/adr-discipline.md`).

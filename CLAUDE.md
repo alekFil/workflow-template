@@ -70,6 +70,9 @@ The owner switches modes with skills. Each skill holds its full instructions.
 - `/architect` – design of changes in template structure or skills, no edits
 - `/dev` – implementation of the plan
 
+Lead session: when the owner asks in plain words for a change or names a card to do,
+follow `/lead` – card, acceptance, the owner's «yes», runner, review.
+
 The full command list – `template/WORKFLOW.md`.
 
 ## Workflow rules

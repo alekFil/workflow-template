@@ -94,6 +94,7 @@ context; the code is cloned into `code/` and never receives workflow files.
 | `/check-plan` | A fresh agent rechecks the plan of a card; Claude verifies each finding |
 | `/record` | Record an ADR (4-point checklist gate) – only the owner starts it |
 | `/dev` | Implement the plan on `feature/<slug>` |
+| `/lead` | From the owner's words to a pull request: card, acceptance, second opinion, runner |
 | `/go` | After the discussion: plan, `/check-plan`, code, polish, `/code-review`, commit, close – no stops |
 | `/polish` | Clean up generated code – built-in `simplify` + `.claude/rules/` |
 | `/commit` | Show diff → confirm → commit |
