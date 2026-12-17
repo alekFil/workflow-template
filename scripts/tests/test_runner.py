@@ -5,12 +5,14 @@ No network, no subscription usage. Usage: python3 scripts/tests/test_runner.py
 With WT_DOCKER_TESTS=1 one more test runs real containers: it needs Docker and, for
 the first build of its image, the network.
 """
+import ipaddress
 import json
 import os
 import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import unittest
@@ -161,13 +163,15 @@ else:
 
 # Plays `docker`: a container is the command run here with only the variables given
 # by -e, the PATH of the "image" (FAKE_IMAGE_PATH) and the FAKE_* settings of the test.
+# An image is a file {"id", "created"} under images/, named after its tag.
 FAKE_DOCKER = r'''#!/usr/bin/env python3
-import json, os, pathlib, signal, subprocess, sys
+import hashlib, json, os, pathlib, signal, subprocess, sys, time
 
 state = pathlib.Path(os.environ["FAKE_STATE"])
 containers = state / "containers"
 images = state / "images"
-for folder in (containers, images):
+networks = state / "networks"
+for folder in (containers, images, networks):
     folder.mkdir(exist_ok=True)
 mode = os.environ.get("FAKE_DOCKER", "")
 args = sys.argv[1:]
@@ -179,12 +183,51 @@ def image_file(name):
     return images / name.replace("/", "_").replace(":", "_")
 
 
+def make_image(name):
+    made = time.time_ns()
+    image_id = "sha256:" + hashlib.sha256(f"{name} {made}".encode()).hexdigest()
+    created = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{made % 10**9:09d}Z"
+    image_file(name).write_text(json.dumps({"id": image_id, "created": created}))
+
+
 if args[0] == "version":
     sys.exit("Cannot connect to the Docker daemon" if mode == "down" else 0)
 if args[:2] == ["image", "inspect"]:
-    sys.exit(0 if image_file(args[2]).exists() else 1)
-if args[0] in ("build", "pull"):
-    image_file(args[2] if args[0] == "build" else args[1]).write_text("")
+    assert args[2:4] == ["--format", "{{.Id}} {{.Created}}"], args
+    if not image_file(args[4]).exists():
+        sys.exit(f"No such image: {args[4]}")
+    image = json.loads(image_file(args[4]).read_text())
+    print(image["id"], image["created"])
+    sys.exit(0)
+if args[:2] == ["image", "rm"]:
+    # A tag goes; an id stays: the tests see the call in docker.jsonl.
+    image_file(args[2]).unlink(missing_ok=True)
+    sys.exit(0)
+if args[0] == "tag":
+    found = [path for path in images.iterdir() if args[1] in path.read_text()]
+    if not found:
+        sys.exit(f"No such image: {args[1]}")
+    image_file(args[2]).write_text(found[0].read_text())
+    sys.exit(0)
+if args[0] == "build":
+    assert args[-1] == "-", args
+    builds = len(list(state.glob("build-*.tar")))
+    (state / f"build-{builds}.tar").write_bytes(sys.stdin.buffer.read())
+    if mode == "build-fails":
+        sys.exit("E: Unable to fetch")
+    make_image(args[args.index("-t") + 1])
+    sys.exit(0)
+if args[0] == "pull":
+    make_image(args[1])
+    sys.exit(0)
+if args[:2] == ["network", "inspect"]:
+    sys.exit(0 if (networks / args[2]).exists() else 1)
+if args[:2] == ["network", "create"]:
+    if mode == "network-race":
+        (networks / args[-1]).write_text("")
+    if mode in ("network-race", "no-network"):
+        sys.exit(f"network with name {args[-1]} already exists")
+    (networks / args[-1]).write_text("")
     sys.exit(0)
 if args[:2] == ["rm", "-f"]:
     record = containers / args[2]
@@ -242,7 +285,7 @@ DOCKER_CONF = "RUNNER_ISOLATION=docker\n"
 # Plays `claude` in a real container: looks around, writes what it found to
 # probe.json in the task branch, and closes the task like /go.
 PROBE_CLAUDE = r'''#!/usr/bin/env python3
-import json, os, pathlib, subprocess, sys, time
+import json, os, pathlib, socket, subprocess, sys, time
 
 if sys.argv[1:3] == ["auth", "status"]:
     print(json.dumps({"loggedIn": bool(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"))}))
@@ -264,6 +307,7 @@ for folder, names, files in os.walk(owner_home):
     names[:] = [name for name in names if run_dir.startswith(os.path.join(folder, name) + "/")]
 paths = [line.split(": ")[1] for line in text.splitlines() if line.startswith("absent: ")]
 probe = {
+    "address": socket.gethostbyname(socket.gethostname()),
     "owner_files": seen,
     "run_dir": sorted(os.listdir(run_dir)),
     "present": [path for path in paths if os.path.lexists(path)],
@@ -359,6 +403,7 @@ class RunnerTest(unittest.TestCase):
         scripts.mkdir(parents=True)
         for name in ("runner.py", "workflow.sh"):
             shutil.copy(ROOT / ".claude/scripts" / name, scripts)
+        shutil.copytree(ROOT / ".claude/runner", self.repo / ".claude/runner")
         (self.repo / ".claude/workflow.conf").write_text(
             f"PROFILE=project\nBRANCH_MODEL={branches}\nMERGE_MODE={merge}\n"
             f"HOSTING={hosting}\nCODE_DIR=.\nTASKS_DIR=.context/tasks\n"
@@ -455,6 +500,46 @@ class RunnerTest(unittest.TestCase):
         )
         if token:
             self.env["CLAUDE_CODE_OAUTH_TOKEN"] = TOKEN_VALUE
+
+    def forget_the_task(self):
+        """Undo a delivered task, so the runner can do it again."""
+        self.git("push", "-q", "origin", "--delete", BRANCH)
+        self.git("branch", "-q", "-D", BRANCH)
+        (self.repo / ACCEPT).write_text(ACCEPT_TEXT)
+
+    def image_path(self, name):
+        """The file of an image in the fake docker: image_file() there."""
+        return self.state / "images" / name.replace("/", "_").replace(":", "_")
+
+    def add_image(self, name, created, image_id="sha256:old"):
+        self.image_path(name).parent.mkdir(exist_ok=True)
+        record = {"id": image_id, "created": created}
+        self.image_path(name).write_text(json.dumps(record))
+
+    def image(self, name):
+        return json.loads(self.image_path(name).read_text())
+
+    def default_tag(self, ref="HEAD"):
+        return "workflow-runner:" + self.git("rev-parse", f"{ref}:.claude/runner")[:12]
+
+    def built_dockerfile(self, number=0):
+        with tarfile.open(self.state / f"build-{number}.tar") as context:
+            return context.extractfile("Dockerfile").read().decode()
+
+    def assert_run_tag(self, image_id):
+        """Containers start by a tag of the run on the image, removed at the end."""
+        tags = [args for args in self.docker_calls() if args[0] == "tag"]
+        self.assertEqual(len(tags), 1, tags)
+        _, source, tag = tags[0]
+        self.assertEqual(source, image_id)
+        self.assertTrue(tag.startswith(f"workflow-runner-run:{SLUG}-"), tag)
+        for args in self.containers().values():
+            self.assertIn(tag, args)
+        self.assertEqual(self.docker_calls()[-1], ["image", "rm", tag])
+        self.assertFalse(self.image_path(tag).exists())
+
+    def docker_builds(self):
+        return [args for args in self.docker_calls() if args[0] == "build"]
 
     def docker_calls(self):
         path = self.state / "docker.jsonl"
@@ -639,7 +724,7 @@ class RunnerTest(unittest.TestCase):
     def test_docker_image(self):
         """A missing default image is built, a missing named one pulled, a ready one used."""
         for image, ready, expected in (
-            ("", False, [["build"]]),
+            ("", False, [["build", "-t"]]),
             ("registry.example/team/image:1", False, [["pull", "registry.example/team/image:1"]]),
             ("ready:1", True, []),
         ):
@@ -648,14 +733,112 @@ class RunnerTest(unittest.TestCase):
                 self.make_repo(extra=f"{DOCKER_CONF}RUNNER_IMAGE={image}\n")
                 self.use_docker()
                 if ready:
-                    (self.state / "images").mkdir()
-                    (self.state / "images/ready_1").write_text("")
+                    self.add_image(image, "2099-01-01T00:00:00.000000000Z", "sha256:ready")
                 self.run_runner()
                 made = [args for args in self.docker_calls() if args[0] in ("build", "pull")]
                 self.assertEqual([args[: len(e)] for args, e in zip(made, expected)], expected)
                 self.assertEqual(len(made), len(expected))
-                for args in self.containers().values():
-                    self.assertIn(image or "workflow-runner:", " ".join(args))
+                self.assert_run_tag(self.image(image or self.default_tag())["id"])
+
+    def test_docker_image_from_the_base_commit(self):
+        """The context is .claude/runner of the base commit, its tree is the tag."""
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker()
+        dockerfile = self.repo / ".claude/runner/Dockerfile"
+        committed = dockerfile.read_text()
+        dockerfile.write_text(committed + "RUN echo uncommitted\n")
+        first = self.default_tag()
+        self.run_runner()
+        self.assertEqual(self.built_dockerfile(0), committed)
+        self.assertTrue(self.image_path(first).exists())
+
+        # A committed edit of any file of the context gives a new tag and a build.
+        self.forget_the_task()
+        (self.repo / ".claude/runner/extra.txt").write_text("for COPY\n")
+        self.git("add", ".claude/runner/extra.txt")
+        self.git("commit", "-q", "-m", "extra file", "--", ".claude/runner/extra.txt")
+        self.git("push", "-q", "origin", "main")
+        second = self.default_tag()
+        self.assertNotEqual(first, second)
+        self.run_runner()
+        builds = self.docker_builds()
+        self.assertEqual([args[2] for args in builds], [first, second])
+        with tarfile.open(self.state / "build-1.tar") as context:
+            self.assertIn("extra.txt", context.getnames())
+
+    def test_docker_image_without_dockerfile(self):
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker()
+        self.git("rm", "-q", "-r", ".claude/runner")
+        self.git("commit", "-q", "-m", "no runner image")
+        self.git("push", "-q", "origin", "main")
+        (self.repo / "README.md").write_text("demo, edited\n")
+        self.assert_refused(".claude/runner/Dockerfile is not in main")
+
+    def test_docker_image_is_rebuilt_when_old(self):
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker()
+        tag = self.default_tag()
+        self.add_image(tag, "2020-01-01T10:00:00.123456789Z")
+        result = self.run_runner()
+        builds = self.docker_builds()
+        self.assertEqual(builds, [["build", "-t", tag, "--pull", "--no-cache", "-"]])
+        self.assertIn(["image", "rm", "sha256:old"], self.docker_calls())
+        new_id = self.image(tag)["id"]
+        self.assertNotEqual(new_id, "sha256:old")
+        self.assert_run_tag(new_id)
+        self.assertEqual(result["notes"], [])
+
+    def test_docker_image_fresh_is_not_rebuilt(self):
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker()
+        made = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - 86400))
+        self.add_image(self.default_tag(), made + ".5+00:00")
+        self.run_runner()
+        self.assertEqual(self.docker_builds(), [])
+
+    def test_docker_image_rebuild_fails(self):
+        """Without the network the old image still serves."""
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker()
+        tag = self.default_tag()
+        self.add_image(tag, "2020-01-01T10:00:00.123456789Z")
+        result = self.run_runner(FAKE_DOCKER="build-fails")
+        self.assertIn(f"the rebuild of {tag} failed", " ".join(result["notes"]))
+        self.assertNotIn(["image", "rm", "sha256:old"], self.docker_calls())
+        self.assert_run_tag("sha256:old")
+
+    def test_docker_image_build_fails(self):
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker()
+        reason = f"docker build of {self.default_tag()} failed"
+        self.assert_refused(reason, FAKE_DOCKER="build-fails")
+
+    def test_docker_network(self):
+        """Every container is in the network of the runner, created once."""
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker()
+        self.run_runner()
+        self.forget_the_task()
+        self.run_runner()
+        creates = [args for args in self.docker_calls() if args[:2] == ["network", "create"]]
+        self.assertEqual(len(creates), 1)
+        self.assertEqual(creates[0][-1], "workflow-runner")
+        for args in self.containers().values():
+            self.assertIn("--network workflow-runner", " ".join(args))
+
+    def test_docker_network_race(self):
+        """Another run created the network between the inspect and the create."""
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker()
+        self.run_runner(FAKE_DOCKER="network-race")
+
+    def test_docker_network_refusal(self):
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker()
+        self.assert_refused("docker cannot create the network workflow-runner",
+                            FAKE_DOCKER="no-network")
+        self.assertEqual(self.containers(), {})
 
     def test_docker_token_file(self):
         self.make_repo(extra=DOCKER_CONF)
@@ -764,6 +947,11 @@ class RunnerTest(unittest.TestCase):
                     capture_output=True, text=True, check=True,
                 ).stdout
                 self.assertEqual(left, "", "a container is left")
+                tag = subprocess.run(
+                    ["docker", "image", "inspect", f"workflow-runner-run:{run_dir.name}"],
+                    capture_output=True,
+                )
+                self.assertNotEqual(tag.returncode, 0, "the tag of the run is left")
                 if not mode:
                     probe = json.loads(self.git("show", f"{BRANCH}:probe.json"))
                     self.assertEqual(probe["owner_files"], [str(run_dir)])
@@ -772,6 +960,16 @@ class RunnerTest(unittest.TestCase):
                     self.assertNotIn("GH_TOKEN", probe["env"])
                     self.assertNotIn("SSH_AUTH_SOCK", probe["env"])
                     self.assertIn("CLAUDE_CODE_OAUTH_TOKEN", probe["env"])
+                    subnets = subprocess.run(
+                        ["docker", "network", "inspect", "workflow-runner", "--format",
+                         "{{range .IPAM.Config}}{{.Subnet}} {{end}}"],
+                        capture_output=True, text=True, check=True,
+                    ).stdout.split()
+                    address = ipaddress.ip_address(probe["address"])
+                    self.assertTrue(
+                        any(address in ipaddress.ip_network(net) for net in subnets),
+                        (address, subnets),
+                    )
                     # Files of the container belong to the owner: the runner removed them.
                     self.assertFalse((run_dir / "work").exists())
 
