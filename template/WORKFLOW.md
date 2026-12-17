@@ -138,8 +138,37 @@ command that finishes the task after the merge.
 
 Logs are in `~/.cache/workflow-runner/`. After a failure the sandbox stays there too.
 
-The sandbox is a separate clone, not an isolated machine: the agent works as your user.
 The run uses your Claude subscription and refuses to start with `ANTHROPIC_API_KEY`.
+
+### Isolation
+
+`RUNNER_ISOLATION` in `.claude/workflow.conf` sets where the agent and the checks run.
+
+| Value | Where |
+| --- | --- |
+| `none` | A separate clone, as your user: the agent sees your files, keys and logins |
+| `docker` | Containers that see only the clones of the run |
+
+With `docker` your home directory, SSH keys, `gh` login, Docker socket and environment
+variables stay outside. Files of the container belong to your user. Access to Docker
+equals root access: give it to the runner on purpose.
+
+The agent logs in with a token of your subscription:
+
+1. Run `claude setup-token` and copy the token.
+2. Save it to `~/.config/workflow-runner/claude-token` and run `chmod 600` on the file.
+   Or set the variable `CLAUDE_CODE_OAUTH_TOKEN`: it wins over the file.
+
+The token goes only into the container of the agent, not into the checks, the image or
+the log. The runner stops with `error` without the token or without Docker.
+
+The default image has `claude`, git, Python and bash. The runner builds it at the first
+run as `workflow-runner:<hash>`. To update `claude` in it, delete the image with
+`docker rmi`. Set `RUNNER_IMAGE` to use your own image: it needs `claude`, git,
+`python3` and bash in `PATH`.
+
+Containers use the default Docker network: the agent reaches the Anthropic API and
+package registries. On a timeout or a stop signal the runner removes its containers.
 
 ## Typical workday
 
