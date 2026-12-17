@@ -8,6 +8,8 @@ One file per decision: `YYYY-MM-DD-<slug>.md`. New decisions – `/record`.
 
 | Date | Decision | Former number |
 | --- | --- | --- |
+| 2026-12-17 | [Агент в контейнере входит по токену claude setup-token](2026-12-17-runner-setup-token.md) | – |
+| 2026-12-17 | [Runner изолирует агента в контейнере Docker](2026-12-17-runner-docker-isolation.md) | – |
 | 2026-12-16 | [Сессия запускает Runner только по явной просьбе владельца](2026-12-16-session-starts-runner-on-request.md) | – |
 | 2026-12-16 | [Runner одной задачи живет в шаблоне, диспетчер проектов – отдельно](2026-12-16-runner-in-template.md) | – |
 | 2026-12-16 | [Репозиторий шаблона работает по модели trunk с pull request](2026-12-16-maintainer-trunk-pr.md) | – |
