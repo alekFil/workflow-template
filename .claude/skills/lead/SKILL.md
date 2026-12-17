@@ -1,6 +1,6 @@
 ---
 name: lead
-description: "Lead a task from the owner's plain words to a pull request: card, acceptance script, second opinion, the owner's go-ahead, runner, review of the result. Use when the owner asks in plain words for a change in this project or names a card to do, or types /lead."
+description: "Lead a task from the owner's plain words to a pull request: card, acceptance script, second opinion, the owner's go-ahead, runner, review of the result. Use when the owner types /lead, or, with LEAD=auto in .claude/workflow.conf, asks in plain words for a change in this project or names a card to do."
 argument-hint: "[request | slug]"
 ---
 
@@ -10,6 +10,9 @@ The lead session takes a request of the owner in plain words and brings it to a 
 request, or to a task branch with `MERGE_MODE=local`. The session sets the task,
 prepares the acceptance, starts the runner and checks the result. An agent in the
 runner sandbox writes the code. The owner decides; the session does the rest.
+
+Claude starts this skill on its own only with `LEAD=auto` in `.claude/workflow.conf`.
+With `LEAD=manual` or no key, only the owner starts it with `/lead`.
 
 Settings – `.claude/workflow.conf`; cards and acceptance scripts –
 `.claude/rules/artifacts.md`; branches – `.claude/rules/branching.md`; the runner –

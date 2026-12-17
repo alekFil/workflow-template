@@ -29,7 +29,8 @@ owner starts them.
 - **The runner** (`.claude/scripts/runner.py`) starts `/go` in a sandbox. A session
   starts the runner only on the owner's explicit request, for the tasks the owner
   named. It never picks a task by itself.
-- **`/lead`** – the owner may ask in plain words, so Claude may start it. It starts
+- **`/lead`** – with `LEAD=auto` the owner may ask in plain words, so Claude may
+  start it; with `LEAD=manual` only the owner starts it. It starts
   the runner, commits and runs `/close` only after the owner's explicit «yes» to that
   task. The «yes» covers one task.
 

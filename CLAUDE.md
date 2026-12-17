@@ -70,8 +70,10 @@ The owner switches modes with skills. Each skill holds its full instructions.
 - `/architect` – design of changes in template structure or skills, no edits
 - `/dev` – implementation of the plan
 
-Lead session: when the owner asks in plain words for a change or names a card to do,
-follow `/lead` – card, acceptance, the owner's «yes», runner, review.
+Lead session: with `LEAD=auto` in `.claude/workflow.conf`, when the owner asks in plain
+words for a change or names a card to do, follow `/lead` – card, acceptance, the
+owner's «yes», runner, review. With `LEAD=manual` or no key, start `/lead` only when
+the owner types it.
 
 The full command list – `template/WORKFLOW.md`.
 
