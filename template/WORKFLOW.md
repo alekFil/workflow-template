@@ -179,11 +179,102 @@ files for `COPY` next to it: the directory `.claude/runner/` is the build contex
 Set `RUNNER_IMAGE` to use a ready image instead: it needs `claude`, git, `python3` and
 bash in `PATH`. Then the runner does not build or update anything.
 
-Containers work in the Docker network `workflow-runner`, which the runner creates. They
-do not see other containers of the server, for example databases of other projects.
-Containers of runs that go at the same time share this network and see each other.
-The agent reaches the Anthropic API and package registries. On a timeout or a stop
-signal the runner removes its containers.
+On a timeout or a stop signal the runner removes its containers.
+
+### Network
+
+`RUNNER_NETWORK` in `.claude/workflow.conf` sets where containers of the run may
+connect. It works with `RUNNER_ISOLATION=docker`.
+
+| Value | Network |
+| --- | --- |
+| `allowlist` | Default. Only the hosts of the list, through the proxy of the run |
+| `open` | Any address, as on the server |
+
+With `allowlist` each run gets its own internal Docker network
+`workflow-runner-<run>` without a way out. The only way out is the proxy of the run:
+a container that runs `runner.py --proxy` in the image of the run. The agent, the
+checks and the proxy see no other containers of the server and no services of the
+server. The runner removes the proxy and the network at the end of the run, also after
+a timeout or a stop signal.
+
+`allowlist` needs Docker 26 or newer: an older Docker resolves outside names in an
+internal network, and a DNS query is a way out past the proxy. With an older Docker
+the runner stops with `error` before the agent starts.
+
+The proxy lets through these hosts:
+
+- `api.anthropic.com`;
+- PyPI: `pypi.org`, `files.pythonhosted.org`;
+- npm: `registry.npmjs.org`;
+- the hosts of `RUNNER_ALLOW_HOSTS`.
+
+`RUNNER_ALLOW_HOSTS` holds host names separated by spaces. `*.example.com` allows
+every subdomain of `example.com`, but not `example.com` itself. The proxy refuses an
+address that is not public, for example `10.0.0.5`, unless the host is in
+`RUNNER_ALLOW_HOSTS`.
+
+```bash
+RUNNER_ALLOW_HOSTS='github.com *.githubusercontent.com nexus.example.com'
+```
+
+The containers get `HTTPS_PROXY` and `HTTP_PROXY` with the address of the proxy:
+`claude`, git, pip, npm and uv use them. A tool that ignores these variables gets no
+connection. Plain HTTP goes one request per connection, and a request with
+`Transfer-Encoding: chunked` gets `400`.
+
+The proxy answers a refused host with `403` and the text «add it to
+RUNNER_ALLOW_HOSTS». The result names the refused hosts in `notes`, the full log of
+the proxy is `proxy.log` in the run directory. If the task needs a refused host:
+
+1. Add the host to `RUNNER_ALLOW_HOSTS` and commit the setting.
+2. Run the task again.
+
+An allowed host still receives what the agent sends to it. The list closes every other
+address, not the hosts on it.
+
+With `open` containers work in the Docker network `workflow-runner`. They do not see
+other containers of the server, but runs that go at the same time see each other. The
+agent may connect to any address.
+
+### Corporate proxy
+
+If the server reaches the internet only through a proxy, for example squid with a
+login, set its address in the environment that starts the runner:
+
+```bash
+export HTTPS_PROXY=http://login:password@proxy.example.com:3128
+export HTTP_PROXY=http://login:password@proxy.example.com:3128
+export NO_PROXY=.example.com
+```
+
+- With `allowlist` the chain is: agent → proxy of the run → your proxy → internet.
+  Only the proxy of the run gets the address, the login and the password. The agent
+  and the checks see only the proxy of the run. The password is not in the arguments
+  of `docker`, in the image, in `proxy.log` or in the result.
+- A host of `NO_PROXY` goes past your proxy, straight from the proxy of the run.
+- The address must have the scheme `http://` and be reachable from a container:
+  `localhost` and `127.0.0.1` do not work. The login is Basic: NTLM and Kerberos are
+  not supported.
+- The image build gets these variables as `--build-arg`, so `curl`, `apt` and
+  `install.sh` in the Dockerfile use your proxy. Docker does not keep them in the
+  image.
+- `FROM` and `RUNNER_IMAGE` are downloaded by the Docker daemon, not by the build. Set
+  the proxy of the daemon: `HTTPS_PROXY` in the systemd service of `dockerd` or
+  `proxies` in `/etc/docker/daemon.json`.
+- With `open` the containers get no proxy and connect straight. Without a direct way
+  out `open` does not work: use `allowlist`.
+
+If your proxy replaces certificates, the image needs its root certificate. Put the
+file next to the Dockerfile. Add these lines after the `apt-get install` step, which
+installs `ca-certificates`, and before the step with `curl`:
+
+```dockerfile
+COPY corporate-ca.crt /usr/local/share/ca-certificates/corporate-ca.crt
+RUN update-ca-certificates
+ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt \
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+```
 
 ## Typical workday
 
