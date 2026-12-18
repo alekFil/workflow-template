@@ -5,15 +5,20 @@ No network, no subscription usage. Usage: python3 scripts/tests/test_runner.py
 With WT_DOCKER_TESTS=1 one more test runs real containers: it needs Docker and, for
 the first build of its image, the network.
 """
+import base64
+import importlib.util
 import ipaddress
 import json
 import os
 import shutil
 import signal
+import socket
+import socketserver
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -191,7 +196,9 @@ def make_image(name):
 
 
 if args[0] == "version":
-    sys.exit("Cannot connect to the Docker daemon" if mode == "down" else 0)
+    if mode == "down":
+        sys.exit("Cannot connect to the Docker daemon")
+    sys.exit(print("25.0.3" if mode == "old" else "29.4.1"))
 if args[:2] == ["image", "inspect"]:
     assert args[2:4] == ["--format", "{{.Id}} {{.Created}}"], args
     if not image_file(args[4]).exists():
@@ -223,12 +230,25 @@ if args[0] == "pull":
 if args[:2] == ["network", "inspect"]:
     sys.exit(0 if (networks / args[2]).exists() else 1)
 if args[:2] == ["network", "create"]:
-    if mode == "network-race":
+    if args[-1] != "workflow-runner":
+        assert "--internal" in args, args
+    elif mode == "network-race":
         (networks / args[-1]).write_text("")
-    if mode in ("network-race", "no-network"):
+    if mode in ("network-race", "no-network") and args[-1] == "workflow-runner":
         sys.exit(f"network with name {args[-1]} already exists")
     (networks / args[-1]).write_text("")
     sys.exit(0)
+if args[:2] == ["network", "connect"]:
+    (networks / f"{args[2]}.{args[3]}").write_text("")
+    sys.exit(0)
+if args[:2] == ["network", "rm"]:
+    (networks / args[2]).unlink()
+    for connected in networks.glob(args[2] + ".*"):
+        connected.unlink()
+    sys.exit(0)
+if args[0] == "logs":
+    log = state / "logs" / args[1]
+    sys.exit(print(log.read_text(), end="") if log.exists() else f"No such container: {args[1]}")
 if args[:2] == ["rm", "-f"]:
     record = containers / args[2]
     if not record.exists():
@@ -241,10 +261,11 @@ if args[:2] == ["rm", "-f"]:
     sys.exit(0)
 assert args[0] == "run", args
 
-env, workdir, name, index = {}, "/", None, 1
+env, workdir, name, index, detached = {}, "/", None, 1, False
 while args[index].startswith("-"):
     flag = args[index]
-    if flag in ("--rm", "--init"):
+    if flag in ("--rm", "--init", "-d"):
+        detached = detached or flag == "-d"
         index += 1
         continue
     value = args[index + 1]
@@ -266,6 +287,16 @@ if mode == "no-claude" and command[0] == "claude":
     sys.exit(127)
 env.update({key: value for key, value in os.environ.items() if key.startswith("FAKE_")})
 env.update(PATH=os.environ["FAKE_IMAGE_PATH"], FAKE_IN_CONTAINER=name)
+if detached:
+    # The proxy of the run: says it listens, adds FAKE_PROXY_LOG, waits for `rm -f`.
+    assert command[-1] == "--proxy", command
+    (state / f"proxy-env-{name}").write_text(json.dumps(env))
+    (state / "logs").mkdir(exist_ok=True)
+    started = "" if mode == "silent-proxy" else "runner proxy: listening on 3128\n"
+    (state / "logs" / name).write_text(started + os.environ.get("FAKE_PROXY_LOG", ""))
+    process = subprocess.Popen(["sleep", "300"], start_new_session=True)
+    (containers / name).write_text(str(process.pid))
+    sys.exit(print("0123456789ab"))
 process = subprocess.Popen(command, cwd=workdir, env=env, start_new_session=True)
 (containers / name).write_text(str(process.pid))
 signal.signal(signal.SIGTERM, lambda *_: process.send_signal(signal.SIGTERM))
@@ -306,8 +337,48 @@ for folder, names, files in os.walk(owner_home):
             seen.append(path)
     names[:] = [name for name in names if run_dir.startswith(os.path.join(folder, name) + "/")]
 paths = [line.split(": ")[1] for line in text.splitlines() if line.startswith("absent: ")]
+
+
+def tcp(host, port):
+    try:
+        socket.create_connection((host, port), timeout=5).close()
+        return "open"
+    except OSError as error:
+        return type(error).__name__
+
+
+def via_proxy(target):
+    proxy = os.environ.get("HTTPS_PROXY")
+    if not proxy:
+        return None
+    host, port = proxy.split("//")[1].rsplit(":", 1)
+    with socket.create_connection((host, int(port)), timeout=30) as sock:
+        sock.sendall(f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n".encode())
+        return sock.recv(200).decode().split(" ")[1]
+
+
+def resolves(name):
+    try:
+        socket.getaddrinfo(name, 443)
+        return True
+    except OSError:
+        return False
+
+
+address = socket.gethostbyname(socket.gethostname())
+# The gateway of the network of the container: the server itself.
+gateway = address.rsplit(".", 1)[0] + ".1"
+host_port = int(text.split("host-port: ")[1].split()[0])
 probe = {
-    "address": socket.gethostbyname(socket.gethostname()),
+    "network": {
+        "direct": tcp("1.1.1.1", 443),
+        "gateway": tcp(gateway, host_port),
+        "dns": resolves("example.com"),
+        "denied": via_proxy("example.com:443"),
+        "allowed": via_proxy("pypi.org:443"),
+        "gateway_via_proxy": via_proxy(f"{gateway}:{host_port}"),
+    },
+    "address": address,
     "owner_files": seen,
     "run_dir": sorted(os.listdir(run_dir)),
     "present": [path for path in paths if os.path.lexists(path)],
@@ -558,6 +629,19 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(left, [], "a container is left")
         removed = {args[2] for args in self.docker_calls() if args[:2] == ["rm", "-f"]}
         self.assertEqual(set(self.containers()), removed)
+        networks = [path.name for path in (self.state / "networks").glob("*")]
+        self.assertEqual([name for name in networks if name != "workflow-runner"], [],
+                         "a network of the run is left")
+
+    def proxy_args(self):
+        """The `docker run` of the proxy, or None."""
+        found = [args for args in self.containers().values() if args[-1] == "--proxy"]
+        self.assertLessEqual(len(found), 1)
+        return found[0] if found else None
+
+    def option(self, args, flag):
+        """Values of a flag in docker arguments."""
+        return [args[i + 1] for i, value in enumerate(args[:-1]) if value == flag]
 
     # --- Success ---
 
@@ -707,8 +791,8 @@ class RunnerTest(unittest.TestCase):
 
         containers = self.containers()
         commands = [args[args.index("--init") :] for args in containers.values()]
-        # auth status, the checks before, the agent, the checks after.
-        self.assertEqual(len(containers), 6, commands)
+        # The proxy, auth status, the checks before, the agent, the checks after.
+        self.assertEqual(len(containers), 7, commands)
         allowed = (str(self.run_dir(result)), tempfile.gettempdir())
         for args in containers.values():
             self.assertIn(f"{os.getuid()}:{os.getgid()}", args)
@@ -814,18 +898,171 @@ class RunnerTest(unittest.TestCase):
         reason = f"docker build of {self.default_tag()} failed"
         self.assert_refused(reason, FAKE_DOCKER="build-fails")
 
-    def test_docker_network(self):
-        """Every container is in the network of the runner, created once."""
-        self.make_repo(extra=DOCKER_CONF)
+    def test_docker_network_open(self):
+        """With open every container is in the network of the runner, created once."""
+        self.make_repo(extra=DOCKER_CONF + "RUNNER_NETWORK=open\n")
         self.use_docker()
+        self.env["HTTPS_PROXY"] = "http://owner:secret@proxy.corp.example:3128"
         self.run_runner()
         self.forget_the_task()
         self.run_runner()
         creates = [args for args in self.docker_calls() if args[:2] == ["network", "create"]]
         self.assertEqual(len(creates), 1)
         self.assertEqual(creates[0][-1], "workflow-runner")
+        self.assertIsNone(self.proxy_args())
         for args in self.containers().values():
             self.assertIn("--network workflow-runner", " ".join(args))
+            self.assertNotIn("PROXY", " ".join(args).upper())
+        env = json.loads((self.state / "env").read_text())
+        self.assertNotIn("HTTPS_PROXY", env)
+
+    def test_docker_network_allowlist(self):
+        """Each run has its own internal network; the proxy is its only way out."""
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker()
+        results = [self.run_runner()]
+        self.forget_the_task()
+        results.append(self.run_runner())
+        creates = [args for args in self.docker_calls() if args[:2] == ["network", "create"]]
+        names = [args[-1] for args in creates]
+        self.assertEqual(names.count("workflow-runner"), 1)
+        internal = [args for args in creates if args[-1] != "workflow-runner"]
+        self.assertEqual(len(internal), 2)
+        for args, result in zip(internal, results):
+            self.assertIn("--internal", args)
+            self.assertEqual(args[-1], f"workflow-runner-{self.run_dir(result).name}")
+            self.assertIn(["network", "rm", args[-1]], self.docker_calls())
+        proxies = [a for a in self.containers().values() if a[-1] == "--proxy"]
+        self.assertEqual(len(proxies), 2)
+        for proxy, args in zip(proxies, internal):
+            name = proxy[proxy.index("--name") + 1]
+            self.assertEqual(self.option(proxy, "--network"), ["workflow-runner"])
+            self.assertIn(["network", "connect", args[-1], name], self.docker_calls())
+            self.assertIn("-d", proxy)
+            self.assertIn("--cap-drop", proxy)
+            self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", proxy)
+            allowed = [v for v in self.option(proxy, "-e") if v.startswith("RUNNER_PROXY_ALLOW=")]
+            self.assertEqual(allowed, ["RUNNER_PROXY_ALLOW=api.anthropic.com"
+                                       " files.pythonhosted.org pypi.org registry.npmjs.org"])
+        for args in self.containers().values():
+            if args[-1] == "--proxy":
+                continue
+            network = self.option(args, "--network")[0]
+            self.assertIn(network, [a[-1] for a in internal])
+            proxy = f"http://{network}-proxy:3128"
+            for key in ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"):
+                self.assertIn(f"{key}={proxy}", self.option(args, "-e"))
+            # Set, so the docker client does not add the proxies of its config.json.
+            for key in ("ALL_PROXY", "all_proxy", "FTP_PROXY", "ftp_proxy"):
+                self.assertIn(f"{key}=", self.option(args, "-e"))
+        env = json.loads((self.state / "env").read_text())
+        self.assertTrue(env["HTTPS_PROXY"].endswith("-proxy:3128"))
+        self.assertEqual(env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"], "1")
+        self.assert_no_containers()
+        self.assertEqual(results[0]["notes"], [])
+        self.assertTrue((self.run_dir(results[0]) / "proxy.log").exists())
+
+    def test_proxy_refusals_in_notes(self):
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker()
+        log = ("runner proxy: listening on 3128\nrunner proxy: denied evil.example\n"
+               "runner proxy: denied evil.example\n"
+               "runner proxy: denied home.example: the address 10.0.0.1 is not public\n")
+        result = self.run_runner(FAKE_PROXY_LOG=log)
+        self.assertEqual(len(result["notes"]), 1, result["notes"])
+        self.assertIn("the proxy refused evil.example, home.example: add", result["notes"][0])
+        self.assertIn("RUNNER_ALLOW_HOSTS", result["notes"][0])
+        saved = (self.run_dir(result) / "proxy.log").read_text()
+        self.assertIn("denied evil.example", saved)
+
+    def test_allow_hosts(self):
+        hosts = "git.corp.example *.internal.example"
+        self.make_repo(extra=f"{DOCKER_CONF}RUNNER_ALLOW_HOSTS='{hosts}'\n")
+        self.use_docker()
+        self.run_runner()
+        env = self.option(self.proxy_args(), "-e")
+        self.assertIn("RUNNER_PROXY_ALLOW=*.internal.example api.anthropic.com"
+                      " files.pythonhosted.org git.corp.example pypi.org registry.npmjs.org", env)
+        self.assertIn(f"RUNNER_PROXY_PRIVATE={hosts}", env)
+
+    def test_network_refusals(self):
+        self.make_repo(extra=DOCKER_CONF + "RUNNER_NETWORK=closed\n")
+        self.use_docker()
+        self.assert_refused("RUNNER_NETWORK=closed is unknown")
+        conf = self.repo / ".claude/workflow.conf"
+        for value in ("bad/host", "http://pypi.org", "*", "-x.example"):
+            with self.subTest(value):
+                conf.write_text(conf.read_text().split("RUNNER_NETWORK")[0]
+                                + f"RUNNER_ALLOW_HOSTS='pypi.org {value}'\n")
+                self.git("commit", "-q", "-m", "hosts", "--", ".claude/workflow.conf")
+                self.git("push", "-q", "origin", "main")
+                self.assert_refused(f"RUNNER_ALLOW_HOSTS: {value} is not a host name")
+        self.assertEqual(self.containers(), {})
+
+    def test_owner_proxy(self):
+        """A corporate proxy: only the proxy of the run and the build get it."""
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker()
+        secret = "p4ss-word"
+        self.env.update(
+            HTTPS_PROXY=f"http://owner:{secret}@squid.corp.example:3128",
+            http_proxy=f"http://owner:{secret}@squid.corp.example:3128",
+            no_proxy=".corp.example",
+        )
+        log = f"runner proxy: listening on 3128\nrunner proxy: odd {secret}\n"
+        result = self.run_runner(FAKE_PROXY_LOG=log)
+        calls = (self.state / "docker.jsonl").read_text()
+        self.assertNotIn(secret, calls)
+        build = self.docker_builds()[0]
+        pairs = [build[i:i + 2] for i in range(len(build))]
+        for name in ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy",
+                     "no_proxy"):
+            self.assertIn(["--build-arg", name], pairs)
+        name = self.proxy_args()[self.proxy_args().index("--name") + 1]
+        proxy_env = json.loads((self.state / f"proxy-env-{name}").read_text())
+        self.assertEqual(proxy_env["RUNNER_UPSTREAM_HTTPS"], self.env["HTTPS_PROXY"])
+        self.assertEqual(proxy_env["RUNNER_UPSTREAM_HTTP"], self.env["http_proxy"])
+        self.assertEqual(proxy_env["RUNNER_UPSTREAM_NO_PROXY"], ".corp.example")
+        agent = json.loads((self.state / "env").read_text())
+        # FAKE_* come from the fake docker, not from the runner.
+        agent = {k: v for k, v in agent.items() if not k.startswith("FAKE_")}
+        self.assertNotIn(secret, json.dumps(agent))
+        self.assertNotIn("squid", json.dumps(agent))
+        self.assertNotIn(secret, (self.run_dir(result) / "proxy.log").read_text())
+
+    def test_owner_proxy_refusals(self):
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker()
+        for value, reason in (
+            ("https://owner:p4ss@squid.example:3128", "HTTPS_PROXY: the scheme https"),
+            ("http://owner:p4ss@squid.example:x", "HTTPS_PROXY: the port is not a number"),
+            ("http://owner:p4ss@localhost:3128", "HTTPS_PROXY points to this machine"),
+            ("http://127.0.0.1:3128", "HTTPS_PROXY points to this machine"),
+        ):
+            with self.subTest(value):
+                result = self.assert_refused(reason, HTTPS_PROXY=value)
+                self.assertNotIn("p4ss", json.dumps(result))
+        self.assertEqual(self.containers(), {})
+
+    def test_old_docker(self):
+        """Internal networks of Docker before 26 resolve outside names."""
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker()
+        self.assert_refused("needs Docker 26 or newer, the server has 25.0.3", FAKE_DOCKER="old")
+        self.setUp()
+        self.make_repo(extra=DOCKER_CONF + "RUNNER_NETWORK=open\n")
+        self.use_docker()
+        self.run_runner(FAKE_DOCKER="old")
+
+    def test_proxy_does_not_start(self):
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker()
+        runner = self.repo / ".claude/scripts/runner.py"
+        text = runner.read_text()
+        self.assertIn("PROXY_START = 30", text)
+        runner.write_text(text.replace("PROXY_START = 30", "PROXY_START = 1"))
+        self.assert_refused("the proxy did not start", FAKE_DOCKER="silent-proxy")
+        self.assert_no_containers()
 
     def test_docker_network_race(self):
         """Another run created the network between the inspect and the create."""
@@ -929,18 +1166,46 @@ class RunnerTest(unittest.TestCase):
         )
         absent = [str(home / ".ssh"), str(home / ".config/gh"), str(home / ".claude"),
                   str(Path.home()), "/var/run/docker.sock", "/run/docker.sock"]
-        card = CARD_TEXT + f"\nowner-home: {home}\n" + "".join(f"absent: {p}\n" for p in absent)
+        # A service of the server: the agent must not reach it with allowlist.
+        reached = []
 
-        for mode in ("", "hang"):
+        def service(sock):
+            reached.append(True)
+
+        listener = socketserver.ThreadingTCPServer(
+            ("0.0.0.0", 0),
+            type("Service", (socketserver.BaseRequestHandler,),
+                 {"handle": lambda self: service(self.request)}),
+        )
+        threading.Thread(target=listener.serve_forever, daemon=True).start()
+        self.addCleanup(listener.server_close)
+        self.addCleanup(listener.shutdown)
+        card = (CARD_TEXT + f"\nowner-home: {home}\nhost-port: {listener.server_address[1]}\n"
+                + "".join(f"absent: {p}\n" for p in absent))
+
+        for mode in ("", "open", "hang"):
             with self.subTest(mode=mode):
                 for folder in (self.tmp / "my repo", self.tmp / "remote.git"):
                     shutil.rmtree(folder, ignore_errors=True)
-                self.make_repo(timeout="0.1" if mode else "1",
-                               extra=f"{DOCKER_CONF}RUNNER_IMAGE={image}\n")
+                network = "RUNNER_NETWORK=open\n" if mode == "open" else ""
+                self.make_repo(timeout="0.1" if mode == "hang" else "1",
+                               extra=f"{DOCKER_CONF}RUNNER_IMAGE={image}\n{network}")
                 (self.repo / ACCEPT).write_text(PROBE_ACCEPT)
                 (self.repo / CARD).write_text(card + (f"mode: {mode}\n" if mode else ""))
-                result = self.run_runner(expect="timeout" if mode else "finished")
+                reached.clear()
+                result = self.run_runner(expect="timeout" if mode == "hang" else "finished")
                 run_dir = self.run_dir(result)
+                networks = subprocess.run(
+                    ["docker", "network", "ls", "-q", "--filter",
+                     f"label=workflow-runner={run_dir.name}"],
+                    capture_output=True, text=True, check=True,
+                ).stdout
+                self.assertEqual(networks, "", "a network of the run is left")
+                named = subprocess.run(
+                    ["docker", "network", "inspect", f"workflow-runner-{run_dir.name}"],
+                    capture_output=True,
+                )
+                self.assertNotEqual(named.returncode, 0, "the network of the run is left")
                 self.assertTrue(str(run_dir).startswith(str(home / ".cache")))
                 left = subprocess.run(
                     ["docker", "ps", "-aq", "--filter", f"label=workflow-runner={run_dir.name}"],
@@ -952,26 +1217,45 @@ class RunnerTest(unittest.TestCase):
                     capture_output=True,
                 )
                 self.assertNotEqual(tag.returncode, 0, "the tag of the run is left")
+                if mode == "hang":
+                    continue
+                probe = json.loads(self.git("show", f"{BRANCH}:probe.json"))
                 if not mode:
-                    probe = json.loads(self.git("show", f"{BRANCH}:probe.json"))
-                    self.assertEqual(probe["owner_files"], [str(run_dir)])
-                    self.assertEqual(probe["run_dir"], ["origin.git", "work"])
-                    self.assertEqual(probe["present"], [])
-                    self.assertNotIn("GH_TOKEN", probe["env"])
-                    self.assertNotIn("SSH_AUTH_SOCK", probe["env"])
-                    self.assertIn("CLAUDE_CODE_OAUTH_TOKEN", probe["env"])
-                    subnets = subprocess.run(
-                        ["docker", "network", "inspect", "workflow-runner", "--format",
-                         "{{range .IPAM.Config}}{{.Subnet}} {{end}}"],
-                        capture_output=True, text=True, check=True,
-                    ).stdout.split()
-                    address = ipaddress.ip_address(probe["address"])
-                    self.assertTrue(
-                        any(address in ipaddress.ip_network(net) for net in subnets),
-                        (address, subnets),
-                    )
-                    # Files of the container belong to the owner: the runner removed them.
-                    self.assertFalse((run_dir / "work").exists())
+                    self.assertEqual(probe["network"], {
+                        "direct": probe["network"]["direct"],
+                        "gateway": probe["network"]["gateway"],
+                        "dns": False,
+                        "denied": "403",
+                        "allowed": "200",
+                        "gateway_via_proxy": "403",
+                    })
+                    self.assertNotEqual(probe["network"]["direct"], "open")
+                    self.assertNotEqual(probe["network"]["gateway"], "open")
+                    self.assertEqual(reached, [], "the agent reached a service of the server")
+                    self.assertIn("the proxy refused example.com", " ".join(result["notes"]))
+                    self.assertIn("HTTPS_PROXY", probe["env"])
+                else:
+                    self.assertNotIn("HTTPS_PROXY", probe["env"])
+                self.assertEqual(probe["owner_files"], [str(run_dir)])
+                self.assertEqual(probe["run_dir"], ["origin.git", "work"])
+                self.assertEqual(probe["present"], [])
+                self.assertNotIn("GH_TOKEN", probe["env"])
+                self.assertNotIn("SSH_AUTH_SOCK", probe["env"])
+                self.assertIn("CLAUDE_CODE_OAUTH_TOKEN", probe["env"])
+                subnets = subprocess.run(
+                    ["docker", "network", "inspect", "workflow-runner", "--format",
+                     "{{range .IPAM.Config}}{{.Subnet}} {{end}}"],
+                    capture_output=True, text=True, check=True,
+                ).stdout.split()
+                address = ipaddress.ip_address(probe["address"])
+                # open: in the network of the runner; allowlist: in the network of the run.
+                self.assertEqual(
+                    any(address in ipaddress.ip_network(net) for net in subnets),
+                    mode == "open",
+                    (address, subnets),
+                )
+                # Files of the container belong to the owner: the runner removed them.
+                self.assertFalse((run_dir / "work").exists())
 
     # --- The agent does not finish ---
 
@@ -1249,13 +1533,218 @@ class RunnerTest(unittest.TestCase):
         self.assertTrue(Path(result["sandbox"], "work").is_dir())
 
 
+def load_runner():
+    spec = importlib.util.spec_from_file_location("runner", ROOT / ".claude/scripts/runner.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def serve(handle):
+    """A local TCP server on a free port that runs handle(socket) per connection."""
+    handler = type("Handler", (socketserver.BaseRequestHandler,),
+                   {"handle": lambda self: handle(self.request)})
+    server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def read_head(sock):
+    data = b""
+    while b"\r\n\r\n" not in data:
+        chunk = sock.recv(4096)
+        if not chunk:
+            break
+        data += chunk
+    return data.decode("latin-1")
+
+
+class ProxyTest(unittest.TestCase):
+    """The proxy of the run in this process, with local servers in place of the world."""
+
+    def setUp(self):
+        self.runner = load_runner()
+        self.seen = []  # heads the origin and the upstream proxy got
+        self.logs = []
+        self.servers = []
+
+        def echo(sock):
+            data = sock.recv(4096)
+            self.seen.append(("origin", data.decode("latin-1")))
+            if data.startswith(b"GET "):
+                sock.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+            else:
+                sock.sendall(b"echo:" + data)
+
+        def upstream(sock):
+            head = read_head(sock)
+            self.seen.append(("upstream", head))
+            if f"Proxy-Authorization: Basic {self.login}" not in head:
+                sock.sendall(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n")
+                return
+            if not head.startswith("CONNECT "):
+                sock.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                return
+            sock.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            sock.sendall(b"echo:" + sock.recv(4096))
+
+        self.login = base64.b64encode(b"owner:p@ss").decode()
+        self.origin = self.start(serve(echo))
+        self.upstream = self.start(serve(upstream))
+
+    def start(self, server):
+        self.servers.append(server)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server.server_address[1]
+
+    def proxy(self, allow=("localhost",), private=(), https=None, http=None, no_proxy=""):
+        parse = self.runner.parse_upstream
+        config = self.runner.ProxyConfig(
+            allow=tuple(allow), private=tuple(private),
+            https=parse(https) if https else None, http=parse(http) if http else None,
+            no_proxy=no_proxy, log=self.logs.append,
+        )
+        server = self.runner.make_proxy(config, port=0, bind="127.0.0.1")
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server.server_address[1]
+
+    def ask(self, port, request, then=b""):
+        """The answer head of the proxy, and the answer to `then` sent through it."""
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as sock:
+            sock.sendall(request.encode())
+            head, _, early = read_head(sock).partition("\r\n\r\n")
+            body = early.encode("latin-1")
+            if then and " 200 " in head.split("\r\n")[0]:
+                sock.sendall(then)
+                body += sock.recv(4096)
+            else:
+                while True:
+                    chunk = sock.recv(4096)
+                    if not chunk:
+                        break
+                    body += chunk
+            return head, body
+
+    def connect(self, port, target, then=b"ping"):
+        return self.ask(port, f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n", then)
+
+    def test_host_not_in_the_list(self):
+        port = self.proxy(allow=("api.anthropic.com", "*.example.org"))
+        head, body = self.connect(port, "evil.example:443")
+        self.assertIn(" 403 ", head)
+        self.assertIn(b"RUNNER_ALLOW_HOSTS", body)
+        self.assertEqual(self.logs, ["denied evil.example"])
+        self.assertEqual(self.seen, [], "the proxy reached out")
+
+    def test_address_that_is_not_public(self):
+        port = self.proxy()
+        head, _ = self.connect(port, f"localhost:{self.origin}")
+        self.assertIn(" 403 ", head)
+        self.assertIn("is not public", self.logs[0])
+        self.assertTrue(self.logs[0].startswith("denied localhost:"))
+
+    def test_project_host_may_be_private(self):
+        port = self.proxy(private=("localhost",))
+        head, body = self.connect(port, f"localhost:{self.origin}")
+        self.assertIn(" 200 ", head)
+        self.assertEqual(body, b"echo:ping")
+
+    def test_owner_proxy_with_login(self):
+        port = self.proxy(allow=("api.anthropic.com",),
+                          https=f"owner:p%40ss@127.0.0.1:{self.upstream}")
+        head, body = self.connect(port, "api.anthropic.com:443")
+        self.assertIn(" 200 ", head)
+        self.assertEqual(body, b"echo:ping")
+        upstream = [text for who, text in self.seen if who == "upstream"]
+        self.assertTrue(upstream[0].startswith("CONNECT api.anthropic.com:443 HTTP/1.1"))
+
+    def test_owner_proxy_refuses(self):
+        port = self.proxy(allow=("api.anthropic.com",),
+                          https=f"http://owner:wrong@127.0.0.1:{self.upstream}")
+        head, _ = self.connect(port, "api.anthropic.com:443")
+        self.assertIn(" 502 ", head)
+        self.assertEqual(self.logs, ["failed api.anthropic.com: the upstream proxy answered 407"])
+
+    def test_no_proxy_goes_direct(self):
+        port = self.proxy(private=("localhost",), no_proxy="example.org, localhost",
+                          https=f"http://owner:p%40ss@127.0.0.1:{self.upstream}")
+        head, body = self.connect(port, f"localhost:{self.origin}")
+        self.assertEqual(body, b"echo:ping")
+        self.assertEqual([who for who, _ in self.seen], ["origin"])
+
+    def test_plain_http(self):
+        port = self.proxy(private=("localhost",))
+        request = (f"GET http://localhost:{self.origin}/a?b=1 HTTP/1.1\r\n"
+                   f"Host: localhost:{self.origin}\r\nProxy-Authorization: Basic eA==\r\n"
+                   "Connection: keep-alive\r\n\r\n")
+        head, body = self.ask(port, request)
+        self.assertIn(" 200 ", head)
+        self.assertEqual(body, b"ok")
+        origin = self.seen[0][1]
+        self.assertTrue(origin.startswith("GET /a?b=1 HTTP/1.1\r\n"), origin)
+        self.assertNotIn("Proxy-Authorization", origin)
+        self.assertIn("Connection: close", origin)
+        self.assertNotIn("keep-alive", origin)
+
+    def test_plain_http_one_request(self):
+        """A second request on the connection, to a host off the list, goes nowhere."""
+        port = self.proxy(allow=("api.anthropic.com",),
+                          http=f"http://owner:p%40ss@127.0.0.1:{self.upstream}")
+        request = ("POST http://api.anthropic.com/a HTTP/1.1\r\nHost: api.anthropic.com\r\n"
+                   "Content-Length: 4\r\n\r\nbody"
+                   "GET http://evil.example/ HTTP/1.1\r\nHost: evil.example\r\n\r\n")
+        self.ask(port, request)
+        upstream = [text for who, text in self.seen if who == "upstream"]
+        self.assertEqual(len(upstream), 1)
+        self.assertNotIn("evil.example", upstream[0])
+        self.assertIn("Proxy-Authorization: Basic", upstream[0])
+
+    def test_chunked_request(self):
+        port = self.proxy(private=("localhost",))
+        head, _ = self.ask(port, f"POST http://localhost:{self.origin}/ HTTP/1.1\r\n"
+                                 "Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n")
+        self.assertIn(" 400 ", head)
+        self.assertEqual(self.seen, [])
+
+    def test_not_a_proxy_request(self):
+        port = self.proxy()
+        head, _ = self.ask(port, "GET /local HTTP/1.1\r\nHost: x\r\n\r\n")
+        self.assertIn(" 400 ", head)
+
+    def test_host_matches(self):
+        match = self.runner.host_matches
+        patterns = ("pypi.org", "*.corp.example")
+        self.assertTrue(match("PyPI.org.", patterns))
+        self.assertTrue(match("git.corp.example", patterns))
+        self.assertFalse(match("corp.example", patterns))
+        self.assertFalse(match("evilcorp.example", patterns))
+        self.assertFalse(match("pypi.org.evil.example", patterns))
+
+    def test_parse_upstream(self):
+        parse = self.runner.parse_upstream
+        found = parse("squid.corp:3128")
+        self.assertEqual((found.host, found.port, found.authorization), ("squid.corp", 3128, None))
+        self.assertEqual(parse("http://u:p%40ss@squid.corp").port, 80)
+        self.assertEqual(sorted(parse("http://u:p%40ss@squid.corp").secrets), ["p%40ss", "p@ss"])
+        for value in ("https://squid.corp:3128", "socks5://squid.corp:1080", "http://:3128"):
+            with self.assertRaises(ValueError):
+                parse(value)
+
+
 def run_parallel():
     """The tests wait for processes most of the time, so run them side by side."""
-    names = unittest.defaultTestLoader.getTestCaseNames(RunnerTest)
+    loader = unittest.defaultTestLoader
+    names = [(case, name) for case in (RunnerTest, ProxyTest)
+             for name in loader.getTestCaseNames(case)]
 
-    def run_one(name):
+    def run_one(item):
+        case, name = item
         result = unittest.TestResult()
-        RunnerTest(name).run(result)
+        case(name).run(result)
         return name, result.failures + result.errors, result.skipped
 
     failed = skipped = 0
