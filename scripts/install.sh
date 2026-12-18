@@ -7,7 +7,13 @@ REPO="https://github.com/alekFil/workflow-template"
 #   curl -fsSL .../<ref>/scripts/install.sh | WT_REF=<ref> bash
 #   WT_SOURCE=~/projects/workflow-template bash ~/projects/workflow-template/scripts/install.sh
 # The same script installs the workflow into a new project and updates a project that
-# has the install manifest. --yes: the update takes the default answers, no questions.
+# has the install manifest.
+#   --yes        no questions: the installation takes the answers from the WT_*
+#                variables (SETUP.md), the update and the take-over take the defaults
+#   --take-over [<old path>...]
+#                bring a project with an older workflow without the manifest to the
+#                template: the template files replace the project's copies, the
+#                listed old paths are deleted
 WT_REF="${WT_REF:-main}"
 WT_SOURCE="${WT_SOURCE:-}"
 BLUE='\033[0;34m'
@@ -16,13 +22,22 @@ RED='\033[0;31m'
 YELLOW='\033[1;33m'
 NC='\033[0m'
 
+die() { echo -e "${RED}Error:${NC} $*"; exit 1; }
+
 ASSUME_YES=false
+TAKE_OVER=false
+OLD_PATHS=()
 for arg in "$@"; do
     case "$arg" in
         --yes|-y) ASSUME_YES=true ;;
-        *) echo -e "${RED}Error:${NC} unknown argument: $arg (expected: --yes)"; exit 1 ;;
+        --take-over) TAKE_OVER=true ;;
+        -*) die "unknown argument: $arg (expected: --yes, --take-over)" ;;
+        *) OLD_PATHS+=("$arg") ;;
     esac
 done
+if [ ${#OLD_PATHS[@]} -gt 0 ] && [ "$TAKE_OVER" = false ]; then
+    die "paths are accepted only with --take-over: ${OLD_PATHS[*]}"
+fi
 
 # Use /dev/tty for interactive input when running via curl | bash;
 # fall back to stdin in non-TTY environments (CI, Docker, testing).
@@ -42,14 +57,6 @@ for cmd in $DEPS; do
     fi
 done
 
-# Check: current directory is the root of a git repository. In a linked worktree
-# .git is a file, not a directory.
-if [ ! -e ".git" ]; then
-    echo -e "${RED}Error:${NC} current directory is not the root of a git repository."
-    echo "Run first: git init"
-    exit 1
-fi
-
 # The install manifest: the answers of the installation, the files the template owns
 # with their hashes, and the template CLAUDE.md as installed (for the update diff).
 MANIFEST_DIR=".claude/workflow-template"
@@ -57,20 +64,44 @@ MANIFEST="$MANIFEST_DIR/manifest"
 CLAUDE_BASE="$MANIFEST_DIR/CLAUDE.md.installed"
 CONF=".claude/workflow.conf"
 
+# A workflow installed before the manifest: workflow.conf, or the files of v1. The
+# project's own .claude/skills/ alone is not a workflow.
+has_old_workflow() { [ -e "$CONF" ] || [ -e .claude/skills/meta ] || [ -e .claude/index.md ]; }
+
+# Check: current directory is the root of a git repository. In a linked worktree
+# .git is a file, not a directory. A new installation with --yes runs "git init"
+# itself, after the answers are checked, but not inside another repository: a
+# subdirectory of a project must not get a nested repository.
+GIT_INIT=false
+if [ ! -e ".git" ]; then
+    if [ "$ASSUME_YES" = true ] && [ "$TAKE_OVER" = false ] && [ ! -f "$MANIFEST" ] && ! has_old_workflow \
+        && ! git rev-parse --git-dir >/dev/null 2>&1; then
+        GIT_INIT=true
+    else
+        echo -e "${RED}Error:${NC} current directory is not the root of a git repository."
+        echo "Run first: git init"
+        exit 1
+    fi
+fi
+
 TMPDIR_WT=$(mktemp -d /tmp/workflow-template-XXXXXX)
 UPDATE_STARTED=false
 UPDATE_BRANCH=""
 PREV_BRANCH=""
+# What "git clean" of the undo command covers: the paths the run may create.
+UNDO_PATHS=".claude WORKFLOW.md"
+UNDO_NOTE=""
 cleanup() {
     local rc=$?
     rm -rf "$TMPDIR_WT"
     if [ "$rc" -ne 0 ] && [ "$UPDATE_STARTED" = true ]; then
         echo -e "${RED}The update stopped halfway.${NC} The working tree was clean before it; to undo:"
         if [ -n "$UPDATE_BRANCH" ]; then
-            echo "  git checkout -f $PREV_BRANCH && git clean -fd -- .claude WORKFLOW.md && git branch -D $UPDATE_BRANCH"
+            echo "  git checkout -f $PREV_BRANCH && git clean -fd -- $UNDO_PATHS && git branch -D $UPDATE_BRANCH"
         else
-            echo "  git checkout -f -- . && git clean -fd -- .claude WORKFLOW.md"
+            echo "  git checkout -f -- . && git clean -fd -- $UNDO_PATHS"
         fi
+        [ -n "$UNDO_NOTE" ] && echo "$UNDO_NOTE"
     fi
 }
 trap cleanup EXIT
@@ -231,6 +262,125 @@ ask() {
     REPLY_VAL=${REPLY_VAL:-$2}
 }
 
+# check_value <variable> <value> <allowed>...: stop on a value outside the list.
+check_value() {
+    local var="$1" value="$2" allowed
+    shift 2
+    for allowed in "$@"; do
+        [ "$value" = "$allowed" ] && return 0
+    done
+    die "$var must be one of: $* (got: '$value')"
+}
+
+# copy_missing <dir>: copy the files of the template directory that the project does
+# not have; existing files stay. An explicit check instead of "cp -n": its behavior
+# differs between cp versions. -L also keeps a broken symlink, which -e reports as
+# missing. The copied paths go to COPIED.
+COPIED=()
+copy_missing() {
+    local src dst
+    [ -d "$TEMPLATE_DIR/$1" ] || return 0
+    while IFS= read -r -d '' src; do
+        dst="$1/${src#"$TEMPLATE_DIR/$1/"}"
+        if [ -e "$dst" ] || [ -L "$dst" ]; then continue; fi
+        mkdir -p "$(dirname "$dst")"
+        cp "$src" "$dst"
+        COPIED+=("$dst")
+    done < <(find "$TEMPLATE_DIR/$1" -type f -print0)
+}
+
+# Keys of the template workflow.conf that the project workflow.conf lacks, with their
+# comments, into $CONF_ADD; their names into CONF_KEYS. The default of each key is
+# the value of the prepared template. Keys of SETTLED_KEYS take it without a question.
+SETTLED_KEYS=""
+plan_conf_additions() {
+    local key line comment
+    CONF_ADD="$TMPDIR_WT/conf.add"
+    CONF_KEYS=()
+    : > "$CONF_ADD"
+    # The loop reads from fd 3: stdin stays free for the answers.
+    while IFS= read -r key <&3; do
+        grep -q "^$key=" "$CONF" 2>/dev/null && continue
+        line=$(grep -m1 "^$key=" "$TEMPLATE_CONF")
+        if [[ "$SETTLED_KEYS" == *" $key "* ]]; then
+            # Already answered: the prepared template holds the value.
+            REPLY_VAL="${line#*=}"
+        else
+            ask "New setting $key (default: ${line#*=}): " "${line#*=}"
+        fi
+        # workflow.conf is sourced by bash: quote a typed value, keep the default as is.
+        if [ "$REPLY_VAL" != "${line#*=}" ]; then
+            REPLY_VAL="'${REPLY_VAL//\'/\'\\\'\'}'"
+        fi
+        comment=$(awk -v key="$key" '/^#/ { buf = buf $0 "\n"; next }
+            index($0, key "=") == 1 { printf "%s", buf; exit } { buf = "" }' "$TEMPLATE_CONF")
+        { echo ""; [ -n "$comment" ] && printf '%s\n' "$comment"; echo "$key=$REPLY_VAL"; } >> "$CONF_ADD"
+        CONF_KEYS+=("$key")
+    done 3< <(sed -n 's/^\([A-Z_][A-Z0-9_]*\)=.*/\1/p' "$TEMPLATE_CONF")
+}
+
+# The new .gitignore into $GI_NEW: the template block is rebuilt in place and stays
+# one block. GI_CHANGED – whether it differs from the current one.
+plan_gitignore() {
+    local gi_before="$TMPDIR_WT/gi.before" gi_after="$TMPDIR_WT/gi.after"
+    GI_NEW="$TMPDIR_WT/gitignore"
+    : > "$gi_before"; : > "$gi_after"
+    if [ -f .gitignore ] && grep -qx '# workflow-template:start' .gitignore; then
+        awk -v b="$gi_before" -v a="$gi_after" '
+            /^# workflow-template:start$/ { inside = 1; seen = 1; next }
+            inside { if (/^# workflow-template:end$/) inside = 0; next }
+            { print > (seen ? a : b) }' .gitignore
+        { cat "$gi_before"; gitignore_block "$(cat "$gi_before" "$gi_after")"; cat "$gi_after"; } > "$GI_NEW"
+    elif [ -s .gitignore ]; then
+        { cat .gitignore; echo ""; gitignore_block "$(cat .gitignore)"; } > "$GI_NEW"
+    else
+        gitignore_block "" > "$GI_NEW"
+    fi
+    GI_CHANGED=false
+    cmp -s "$GI_NEW" .gitignore || GI_CHANGED=true
+}
+
+# Git of an update or a take-over: a clean tree, so the commit holds only the
+# workflow. Sets COMMIT and BRANCH: workflow files hidden from git
+# (.git/info/exclude) get no branch and no commit; devmeta context repositories keep
+# a single branch and commit there.
+plan_git() {
+    if [ -n "$(git status --porcelain)" ]; then
+        die "the working tree has changes. Commit or stash them, then run install.sh again."
+    fi
+    COMMIT=true
+    BRANCH=""
+    if git check-ignore -q "$CONF"; then
+        COMMIT=false
+    elif [ "$PROFILE" = "project" ]; then
+        BRANCH="feature/workflow-update-$(date +%Y-%m-%d)"
+    fi
+}
+branch_free() {
+    if [ -n "$BRANCH" ] && git show-ref --verify --quiet "refs/heads/$BRANCH"; then
+        die "branch $BRANCH already exists. Merge or delete it, then run install.sh again."
+    fi
+}
+start_changes() {
+    UPDATE_STARTED=true
+    PREV_BRANCH=$(git branch --show-current)
+    if [ -n "$BRANCH" ]; then
+        git checkout -q -b "$BRANCH"
+        UPDATE_BRANCH="$BRANCH"
+    fi
+}
+# list <title> <item>...: print the title and the items, nothing without items.
+list() { [ $# -gt 1 ] && { echo "$1"; shift; printf '  %s\n' "$@"; }; true; }
+commit_report() {
+    if [ "$COMMIT" = false ]; then
+        echo "The workflow files are hidden from git: nothing is committed."
+    elif [ -n "$BRANCH" ]; then
+        echo "Committed on $BRANCH (from $PREV_BRANCH). Review it, then merge it as any task branch."
+    else
+        echo "Committed on $PREV_BRANCH."
+    fi
+}
+
 # --- Update: bring a project with the manifest to the current template ---
 update_workflow() {
     echo -e "${BLUE}workflow-template – updating the workflow of this project${NC}"
@@ -250,20 +400,7 @@ update_workflow() {
     UPSTREAM_REPO=$(conf_value UPSTREAM_REPO)
     UPSTREAM_BRANCH=$(conf_value UPSTREAM_BRANCH)
 
-    # Git: a clean tree, so the update commit holds only the update. Workflow files
-    # hidden from git (.git/info/exclude) get no branch and no commit.
-    if [ -n "$(git status --porcelain)" ]; then
-        echo -e "${RED}Error:${NC} the working tree has changes. Commit or stash them, then run the update again."
-        exit 1
-    fi
-    local commit=true branch=""
-    if git check-ignore -q "$CONF"; then
-        commit=false
-    elif [ "$PROFILE" = "project" ]; then
-        # Devmeta context repositories keep a single branch: commit there.
-        branch="feature/workflow-update-$(date +%Y-%m-%d)"
-    fi
-
+    plan_git
     fetch_template
     prepare_template
 
@@ -324,38 +461,8 @@ update_workflow() {
     write_manifest "$TMPDIR_WT/manifest" "${lines%$'\n'}"
 
     # workflow.conf: the project values stay; new keys of the template are added.
-    local conf_add="$TMPDIR_WT/conf.add" key line comment conf_keys=()
-    : > "$conf_add"
-    while IFS= read -r key <&3; do
-        grep -q "^$key=" "$CONF" 2>/dev/null && continue
-        line=$(grep -m1 "^$key=" "$TEMPLATE_CONF")
-        ask "New setting $key (default: ${line#*=}): " "${line#*=}"
-        # workflow.conf is sourced by bash: quote a typed value, keep the default as is.
-        if [ "$REPLY_VAL" != "${line#*=}" ]; then
-            REPLY_VAL="'${REPLY_VAL//\'/\'\\\'\'}'"
-        fi
-        comment=$(awk -v key="$key" '/^#/ { buf = buf $0 "\n"; next }
-            index($0, key "=") == 1 { printf "%s", buf; exit } { buf = "" }' "$TEMPLATE_CONF")
-        { echo ""; [ -n "$comment" ] && printf '%s\n' "$comment"; echo "$key=$REPLY_VAL"; } >> "$conf_add"
-        conf_keys+=("$key")
-    done 3< <(sed -n 's/^\([A-Z_][A-Z0-9_]*\)=.*/\1/p' "$TEMPLATE_CONF")
-
-    # .gitignore: the template block is rebuilt in place and stays one block.
-    local gi_before="$TMPDIR_WT/gi.before" gi_after="$TMPDIR_WT/gi.after" gi_new="$TMPDIR_WT/gitignore"
-    : > "$gi_before"; : > "$gi_after"
-    if [ -f .gitignore ] && grep -qx '# workflow-template:start' .gitignore; then
-        awk -v b="$gi_before" -v a="$gi_after" '
-            /^# workflow-template:start$/ { inside = 1; seen = 1; next }
-            inside { if (/^# workflow-template:end$/) inside = 0; next }
-            { print > (seen ? a : b) }' .gitignore
-        { cat "$gi_before"; gitignore_block "$(cat "$gi_before" "$gi_after")"; cat "$gi_after"; } > "$gi_new"
-    elif [ -s .gitignore ]; then
-        { cat .gitignore; echo ""; gitignore_block "$(cat .gitignore)"; } > "$gi_new"
-    else
-        gitignore_block "" > "$gi_new"
-    fi
-    local gi_changed=false
-    cmp -s "$gi_new" .gitignore || gi_changed=true
+    plan_conf_additions
+    plan_gitignore
 
     # CLAUDE.md belongs to the project: show what the template changed in it.
     local claude_changed=false
@@ -371,29 +478,21 @@ update_workflow() {
         fi
     fi
 
-    if [ ${#copies[@]} -eq 0 ] && [ ${#deletes[@]} -eq 0 ] && [ ! -s "$conf_add" ] \
-        && [ "$gi_changed" = false ] && [ "$claude_changed" = false ] \
+    if [ ${#copies[@]} -eq 0 ] && [ ${#deletes[@]} -eq 0 ] && [ ! -s "$CONF_ADD" ] \
+        && [ "$GI_CHANGED" = false ] && [ "$claude_changed" = false ] \
         && cmp -s "$TMPDIR_WT/manifest" "$MANIFEST"; then
         echo ""
         echo -e "${GREEN}Nothing to update.${NC} The workflow matches the template."
-        [ ${#kept[@]} -gt 0 ] && { echo "Your changed template files (kept):"; printf '  %s\n' "${kept[@]}"; }
+        list "Your changed template files (kept):" "${kept[@]}"
         return 0
     fi
 
     # Checked only now: a repeated run with nothing to update must not fail on the
     # branch of the previous run.
-    if [ -n "$branch" ] && git show-ref --verify --quiet "refs/heads/$branch"; then
-        echo -e "${RED}Error:${NC} branch $branch already exists. Merge or delete it, then run the update again."
-        exit 1
-    fi
+    branch_free
 
     # Apply. The manifest goes last: an interrupted update leaves the old one.
-    UPDATE_STARTED=true
-    PREV_BRANCH=$(git branch --show-current)
-    if [ -n "$branch" ]; then
-        git checkout -q -b "$branch"
-        UPDATE_BRANCH="$branch"
-    fi
+    start_changes
     for path in "${copies[@]}"; do
         mkdir -p "$(dirname "$path")"
         rm -f "$path"
@@ -407,13 +506,13 @@ update_workflow() {
             dir=$(dirname "$dir")
         done
     done
-    cat "$conf_add" >> "$CONF"
-    [ "$gi_changed" = true ] && cp "$gi_new" .gitignore
+    cat "$CONF_ADD" >> "$CONF"
+    [ "$GI_CHANGED" = true ] && cp "$GI_NEW" .gitignore
     mkdir -p "$MANIFEST_DIR"
     cp "$TEMPLATE_DIR/CLAUDE.md" "$CLAUDE_BASE"
     cp "$TMPDIR_WT/manifest" "$MANIFEST"
 
-    if [ "$commit" = true ]; then
+    if [ "$COMMIT" = true ]; then
         git add -A .
         git commit -q -m "chore: update workflow from template"
     fi
@@ -421,181 +520,401 @@ update_workflow() {
 
     echo ""
     echo -e "${GREEN}Done!${NC} The workflow is updated."
-    list() { [ $# -gt 1 ] && { echo "$1"; shift; printf '  %s\n' "$@"; }; true; }
     list "Replaced:" "${replaced[@]}"
     list "Added:" "${added[@]}"
     list "Deleted:" "${removed[@]}"
     list "Your changed template files (kept):" "${kept[@]}"
     list "Not added – a project file has the same name:" "${blocked[@]}"
-    list "New settings in $CONF:" "${conf_keys[@]}"
-    [ "$gi_changed" = true ] && echo "The template block of .gitignore is updated."
+    list "New settings in $CONF:" "${CONF_KEYS[@]}"
+    [ "$GI_CHANGED" = true ] && echo "The template block of .gitignore is updated."
     [ "$claude_changed" = true ] && echo "CLAUDE.md is not changed: see the template diff above."
-    if [ "$commit" = false ]; then
-        echo "The workflow files are hidden from git: nothing is committed."
-    elif [ -n "$branch" ]; then
-        echo "Committed on $branch (from $PREV_BRANCH). Review it, then merge it as any task branch."
-    else
-        echo "Committed on $PREV_BRANCH."
+    commit_report
+}
+
+# The paths of the arguments of --take-over, relative to the project, into OLD_RELS.
+# Every path exists and lies inside the project; nothing is changed otherwise.
+resolve_old_paths() {
+    local root p abs dir rel
+    root=$(pwd -P)
+    OLD_RELS=()
+    for p in "${OLD_PATHS[@]}"; do
+        { [ -e "$p" ] || [ -L "$p" ]; } || die "$p: not found; nothing is changed."
+        if [ -d "$p" ] && [ ! -L "$p" ]; then
+            abs=$(cd "$p" && pwd -P)
+        else
+            dir=$(cd "$(dirname "$p")" && pwd -P)
+            abs="$dir/$(basename "$p")"
+        fi
+        case "$abs" in
+            "$root"/*) rel=${abs#"$root"/} ;;
+            *) die "$p is outside the project; nothing is changed." ;;
+        esac
+        case "$rel" in
+            .git|.git/*) die "$p is inside .git; nothing is changed." ;;
+        esac
+        case "$CONF" in
+            "$rel"|"$rel"/*) die "$p holds $CONF: its values stay; nothing is changed." ;;
+        esac
+        OLD_RELS+=("$rel")
+    done
+}
+
+# --- Take-over: bring a project with an older workflow without the manifest to the
+# current template ---
+take_over() {
+    echo -e "${BLUE}workflow-template – taking over the older workflow of this project${NC}"
+    echo ""
+    resolve_old_paths
+
+    # The project values stay; a key the project lacks comes from WT_*, else the
+    # default; without --yes the installer asks for it. These keys shape the template,
+    # the branch and the manifest, so they are settled here, before any of them.
+    PROFILE=$(conf_value PROFILE)
+    if [ -z "$PROFILE" ]; then
+        ask "Profile [project/own-oss/contribution] (default: ${WT_PROFILE:-project}): " "${WT_PROFILE:-project}"
+        PROFILE="$REPLY_VAL"
     fi
+    check_value PROFILE "$PROFILE" project own-oss contribution
+    local default_branch=${WT_BRANCH_MODEL:-trunk} default_merge=${WT_MERGE_MODE:-local}
+    if [ "$PROFILE" = "contribution" ]; then
+        default_branch=trunk
+        default_merge=pr
+    fi
+    BRANCH_MODEL=$(conf_value BRANCH_MODEL)
+    if [ -z "$BRANCH_MODEL" ]; then
+        ask "Branch model [trunk/dev] (default: $default_branch): " "$default_branch"
+        BRANCH_MODEL="$REPLY_VAL"
+    fi
+    MERGE_MODE=$(conf_value MERGE_MODE)
+    if [ -z "$MERGE_MODE" ]; then
+        ask "Merge mode [local/pr] (default: $default_merge): " "$default_merge"
+        MERGE_MODE="$REPLY_VAL"
+    fi
+    check_value BRANCH_MODEL "$BRANCH_MODEL" trunk dev
+    check_value MERGE_MODE "$MERGE_MODE" local pr
+    CODE_REPO=$(conf_value CODE_REPO)
+    UPSTREAM_REPO=$(conf_value UPSTREAM_REPO)
+    UPSTREAM_BRANCH=$(conf_value UPSTREAM_BRANCH)
+    if [ "$PROFILE" != "project" ] && [ -z "$CODE_REPO" ]; then
+        ask "Clone URL of the code repository (default: ${WT_CODE_REPO:-none}): " "${WT_CODE_REPO:-}"
+        CODE_REPO="$REPLY_VAL"
+    fi
+    if [ "$PROFILE" = "contribution" ]; then
+        if [ -z "$UPSTREAM_REPO" ]; then
+            ask "URL of the original (upstream) repository (default: ${WT_UPSTREAM_REPO:-none}): " "${WT_UPSTREAM_REPO:-}"
+            UPSTREAM_REPO="$REPLY_VAL"
+        fi
+        if [ -z "$UPSTREAM_BRANCH" ]; then
+            ask "Upstream default branch (default: ${WT_UPSTREAM_BRANCH:-main}): " "${WT_UPSTREAM_BRANCH:-main}"
+            UPSTREAM_BRANCH="$REPLY_VAL"
+        fi
+        [ -n "$UPSTREAM_REPO" ] || die "the contribution profile needs the upstream repository: set WT_UPSTREAM_REPO."
+    fi
+
+    plan_git
+    branch_free
+
+    ask "Project name (default: ${WT_NAME:-$(basename "$PWD")}): " "${WT_NAME:-$(basename "$PWD")}"
+    PROJECT_NAME="$REPLY_VAL"
+    ask "Communication language (default: ${WT_COMM_LANG:-English}): " "${WT_COMM_LANG:-English}"
+    COMM_LANG="$REPLY_VAL"
+    ask ".context/ files language (default: ${WT_CONTEXT_LANG:-English}): " "${WT_CONTEXT_LANG:-English}"
+    CONTEXT_LANG="$REPLY_VAL"
+    ask "Code comments language (default: ${WT_CODE_LANG:-English}): " "${WT_CODE_LANG:-English}"
+    CODE_LANG="$REPLY_VAL"
+
+    fetch_template
+    prepare_template
+    echo ""
+    SETTLED_KEYS=" PROFILE BRANCH_MODEL MERGE_MODE CODE_DIR CODE_REPO UPSTREAM_REPO UPSTREAM_BRANCH DECISIONS_DIR PRODUCT_FILE "
+    plan_conf_additions
+    plan_gitignore
+
+    local lines="" path replaced=() added=() removed=()
+    while IFS= read -r path; do
+        lines+="file $(file_hash "$TEMPLATE_DIR/$path") $path"$'\n'
+    done < <(owned_files "$TEMPLATE_DIR")
+    write_manifest "$TMPDIR_WT/manifest" "${lines%$'\n'}"
+
+    # Apply. The manifest goes last: an interrupted take-over leaves no manifest.
+    UNDO_PATHS=".claude .context docs CLAUDE.md WORKFLOW.md"
+    start_changes
+    if [ "$COMMIT" = false ] && [ ${#OLD_RELS[@]} -gt 0 ]; then
+        # Hidden from git: nothing restores a deleted file, so keep a copy.
+        local backup="$MANIFEST_DIR/taken-over"
+        UNDO_NOTE="The deleted old paths are copied to $backup/."
+        for path in "${OLD_RELS[@]}"; do
+            mkdir -p "$backup/$(dirname "$path")"
+            cp -a "$path" "$backup/$path"
+        done
+    fi
+    for path in "${OLD_RELS[@]}"; do
+        rm -rf "$path"
+        removed+=("$path")
+    done
+    while IFS= read -r path; do
+        if [ -e "$path" ] || [ -L "$path" ]; then replaced+=("$path"); else added+=("$path"); fi
+        mkdir -p "$(dirname "$path")"
+        rm -rf "$path"
+        cp -a "$TEMPLATE_DIR/$path" "$path"
+    done < <(owned_files "$TEMPLATE_DIR")
+    COPIED=()
+    copy_missing .context
+    copy_missing docs
+    local claude_kept=true
+    if [ ! -e CLAUDE.md ] && [ ! -L CLAUDE.md ]; then
+        cp "$TEMPLATE_DIR/CLAUDE.md" CLAUDE.md
+        COPIED+=(CLAUDE.md)
+        claude_kept=false
+    fi
+    if [ ! -e "$CONF" ]; then
+        # The header of the template: the comment lines before the first empty line.
+        mkdir -p "$(dirname "$CONF")"
+        sed '/^$/q' "$TEMPLATE_CONF" | sed '$ { /^$/d; }' > "$CONF"
+    fi
+    cat "$CONF_ADD" >> "$CONF"
+    [ "$GI_CHANGED" = true ] && cp "$GI_NEW" .gitignore
+    mkdir -p "$MANIFEST_DIR"
+    cp "$TEMPLATE_DIR/CLAUDE.md" "$CLAUDE_BASE"
+    cp "$TMPDIR_WT/manifest" "$MANIFEST"
+
+    if [ "$COMMIT" = true ]; then
+        git add -A .
+        git commit -q -m "chore: take over workflow from template"
+    fi
+    UPDATE_STARTED=false
+
+    echo ""
+    echo -e "${GREEN}Done!${NC} The workflow is taken over; from now on update it with"
+    echo ".claude/scripts/workflow.sh update."
+    list "Replaced by the template version:" "${replaced[@]}"
+    list "Added:" "${added[@]}"
+    list "Deleted (old paths of the arguments):" "${removed[@]}"
+    list "Added – missing in the project:" "${COPIED[@]}"
+    list "New settings in $CONF:" "${CONF_KEYS[@]}"
+    [ "$GI_CHANGED" = true ] && echo "The template block of .gitignore is updated."
+    [ -n "$UNDO_NOTE" ] && echo "$UNDO_NOTE"
+    if [ "$claude_kept" = true ]; then
+        echo "CLAUDE.md is kept. The template CLAUDE.md with your values: $CLAUDE_BASE."
+        echo "Carry what you need into CLAUDE.md."
+    fi
+    commit_report
 }
 
 # Choose the action by the state of the project.
 if [ -f "$MANIFEST" ]; then
+    if [ "$TAKE_OVER" = true ]; then
+        die "this project has the install manifest: update it without --take-over; nothing is changed."
+    fi
     update_workflow
     exit 0
 fi
-if [ -e "$CONF" ] || [ -e ".claude/skills" ]; then
+if has_old_workflow; then
+    if [ "$TAKE_OVER" = true ]; then
+        take_over
+        exit 0
+    fi
     echo -e "${RED}Error:${NC} this project has a workflow without the install manifest ($MANIFEST)."
-    echo "It was installed by an older install.sh or by hand. Move it to the manifest first"
-    echo "(adopt-project); nothing is changed."
+    echo "It was installed by an older install.sh or by hand. Take it over with"
+    echo "install.sh --take-over (SETUP.md); nothing is changed."
     exit 1
 fi
+if [ "$TAKE_OVER" = true ]; then
+    die "no older workflow to take over: no $CONF, .claude/skills/meta or .claude/index.md."
+fi
 
-# Check: directory is not empty
-NON_GIT=$(find . -mindepth 1 -maxdepth 1 -not -name ".git" | wc -l)
-if [ "$NON_GIT" -gt 0 ]; then
-    echo -e "${YELLOW}Warning:${NC} directory is not empty."
-    echo "  Will be overwritten: CLAUDE.md, WORKFLOW.md, .claude/, .context/"
-    echo "  Kept if they exist: files in docs/"
-    echo "  .gitignore will be appended (not overwritten)."
+# The answers from the WT_* variables (SETUP.md); every value is checked before any
+# change.
+env_answers() {
+    PROFILE=${WT_PROFILE:-project}
+    check_value WT_PROFILE "$PROFILE" project own-oss contribution
+    PROJECT_NAME=${WT_NAME:-$(basename "$PWD")}
+    REMOTE_URL=${WT_REMOTE:-}
+    CODE_REPO=${WT_CODE_REPO:-}
+    UPSTREAM_REPO=${WT_UPSTREAM_REPO:-}
+    UPSTREAM_BRANCH=${WT_UPSTREAM_BRANCH:-main}
+    if [ "$PROFILE" = "contribution" ] && [ -z "$UPSTREAM_REPO" ]; then
+        die "the contribution profile needs the upstream repository: set WT_UPSTREAM_REPO."
+    fi
+    COMM_LANG=${WT_COMM_LANG:-English}
+    CONTEXT_LANG=${WT_CONTEXT_LANG:-English}
+    CODE_LANG=${WT_CODE_LANG:-English}
+    HIDE_FILES=${WT_HIDE_FILES:-n}
+    HIDE_COMMITS=${WT_HIDE_COMMITS:-n}
+    DO_COMMIT=${WT_COMMIT:-n}
+    check_value WT_HIDE_FILES "$HIDE_FILES" y n Y N
+    check_value WT_HIDE_COMMITS "$HIDE_COMMITS" y n Y N
+    check_value WT_COMMIT "$DO_COMMIT" y n Y N
+    # Hiding files applies to the project profile only, as in the questions.
+    [ "$PROFILE" = "project" ] || HIDE_FILES=n
+    BRANCH_MODEL=${WT_BRANCH_MODEL:-trunk}
+    MERGE_MODE=${WT_MERGE_MODE:-local}
+    check_value WT_BRANCH_MODEL "$BRANCH_MODEL" trunk dev
+    check_value WT_MERGE_MODE "$MERGE_MODE" local pr
+    if [ "$PROFILE" = "contribution" ]; then
+        BRANCH_MODEL=trunk
+        MERGE_MODE=pr
+    fi
+}
+
+# The answers from the questions, in the order of the profile.
+ask_answers() {
+    # Collect data
+    echo "Profile:"
+    echo "  project      – code and workflow context in this repository"
+    echo "  own-oss      – this is a private devmeta repository; your public code repository"
+    echo "                 is cloned into code/ and receives no workflow files"
+    echo "  contribution – private devmeta repository for a contribution to someone else's"
+    echo "                 project; your fork is cloned into code/"
+    read -p "Profile [project/own-oss/contribution] (default: project): " PROFILE <"$TTY"
+    PROFILE=${PROFILE:-project}
+    case "$PROFILE" in
+        project|own-oss|contribution) ;;
+        *) echo -e "${RED}Error:${NC} unknown profile: $PROFILE"; exit 1 ;;
+    esac
+
+    read -p "Project name: " PROJECT_NAME <"$TTY"
+    if [ -z "$PROJECT_NAME" ]; then
+        echo -e "${RED}Error:${NC} project name cannot be empty."
+        exit 1
+    fi
+
+    if [ "$PROFILE" = "project" ]; then
+        read -p "Remote URL (Enter – configure later): " REMOTE_URL <"$TTY"
+    else
+        read -p "Remote URL of this private devmeta repository (Enter – configure later): " REMOTE_URL <"$TTY"
+        if [ "$PROFILE" = "own-oss" ]; then
+            read -p "Clone URL of your public code repository (Enter – clone into code/ later): " CODE_REPO <"$TTY"
+        else
+            read -p "Clone URL of your fork (Enter – clone into code/ later): " CODE_REPO <"$TTY"
+            read -p "URL of the original (upstream) repository: " UPSTREAM_REPO <"$TTY"
+            if [ -z "$UPSTREAM_REPO" ]; then
+                echo -e "${RED}Error:${NC} the contribution profile needs the upstream repository."
+                exit 1
+            fi
+            read -p "Upstream default branch (default: main): " UPSTREAM_BRANCH <"$TTY"
+            UPSTREAM_BRANCH=${UPSTREAM_BRANCH:-main}
+        fi
+    fi
+
+    # --- Language ---
     echo ""
-    read -p "Continue? [y/N]: " OVERWRITE_CONFIRM <"$TTY"
-    if [[ "$OVERWRITE_CONFIRM" != "y" && "$OVERWRITE_CONFIRM" != "Y" ]]; then
+    read -p "One language for everything (English), or configure per area? [one/multi]: " LANG_MODE <"$TTY"
+
+    if [[ "$LANG_MODE" == "multi" ]]; then
+        echo "  (Workflow docs are always in English)"
+        read -p "  Communication language (ru/en/...): " COMM_LANG <"$TTY"
+        read -p "  .context/ files language (ru/en/...): " CONTEXT_LANG <"$TTY"
+        read -p "  Code comments language (ru/en/...): " CODE_LANG <"$TTY"
+    else
+        COMM_LANG="English"
+        CONTEXT_LANG="English"
+        CODE_LANG="English"
+    fi
+
+    echo ""
+    if [ "$PROFILE" = "project" ]; then
+        read -p "Hide assistant files from repository? (CLAUDE.md, WORKFLOW.md, .claude/, .context/ → .git/info/exclude) [y/N]: " HIDE_FILES <"$TTY"
+    fi
+    read -p "Hide assistant from commit messages? [y/N]: " HIDE_COMMITS <"$TTY"
+
+    echo ""
+    DO_COMMIT="n"
+    read -p "Create initial commit? [y/N]: " DO_COMMIT <"$TTY"
+
+    # --- Branches ---
+    if [ "$PROFILE" = "contribution" ]; then
+        # Someone else's project: task branches from upstream, every task ends in a PR.
+        BRANCH_MODEL=trunk
+        MERGE_MODE=pr
+    else
+        echo ""
+        echo "Branch model:"
+        echo "  trunk – main + feature/* (simplest; good for working alone with the agent)"
+        echo "  dev   – main + dev + feature/* + hotfix/* (releases: dev → main manually)"
+        read -p "Branch model [trunk/dev] (default: trunk): " BRANCH_MODEL <"$TTY"
+        BRANCH_MODEL=${BRANCH_MODEL:-trunk}
+        if [[ "$BRANCH_MODEL" != "trunk" && "$BRANCH_MODEL" != "dev" ]]; then
+            echo -e "${RED}Error:${NC} branch model must be trunk or dev."
+            exit 1
+        fi
+        echo "Merge mode:"
+        echo "  local – /close merges the task branch on this machine (ff-only, no push)"
+        echo "  pr    – /close pushes the task branch and opens a pull request (team work)"
+        read -p "Merge mode [local/pr] (default: local): " MERGE_MODE <"$TTY"
+        MERGE_MODE=${MERGE_MODE:-local}
+        if [[ "$MERGE_MODE" != "local" && "$MERGE_MODE" != "pr" ]]; then
+            echo -e "${RED}Error:${NC} merge mode must be local or pr."
+            exit 1
+        fi
+    fi
+
+    echo ""
+    echo "  Profile:        $PROFILE"
+    echo "  Project:        $PROJECT_NAME"
+    [ -n "${CODE_REPO:-}" ] && echo "  Code repo:      $CODE_REPO → code/"
+    [ -n "${UPSTREAM_REPO:-}" ] && echo "  Upstream:       $UPSTREAM_REPO ($UPSTREAM_BRANCH)"
+    [ -n "$REMOTE_URL" ] && echo "  Remote:         $REMOTE_URL"
+    echo "  Communication:  $COMM_LANG"
+    echo "  Context files:  $CONTEXT_LANG"
+    echo "  Code comments:  $CODE_LANG"
+    echo "  Workflow docs:  English"
+    if [ "$PROFILE" != "project" ]; then
+        echo "  Assistant: in this private devmeta repository"
+    elif [[ "$HIDE_FILES" == "y" || "$HIDE_FILES" == "Y" ]]; then
+        echo "  Assistant: hidden (exclude)"
+    else
+        echo "  Assistant: visible in repo"
+    fi
+    if [[ "$HIDE_COMMITS" == "y" || "$HIDE_COMMITS" == "Y" ]]; then
+        echo "  Commits:   no attribution"
+    else
+        echo "  Commits:   with attribution"
+    fi
+    if [[ "$DO_COMMIT" == "y" || "$DO_COMMIT" == "Y" ]]; then
+        echo "  Commit:    create"
+    else
+        echo "  Commit:    skip"
+    fi
+    echo "  Branches:  $BRANCH_MODEL model, $MERGE_MODE merge"
+    echo ""
+    read -p "Continue? [y/N]: " CONFIRM <"$TTY"
+    if [[ "$CONFIRM" != "y" && "$CONFIRM" != "Y" ]]; then
         echo "Cancelled."
         exit 0
     fi
-    echo ""
-fi
+}
 
-echo -e "${BLUE}workflow-template – initializing new project${NC}"
-echo ""
-
-# Collect data
-echo "Profile:"
-echo "  project      – code and workflow context in this repository"
-echo "  own-oss      – this is a private devmeta repository; your public code repository"
-echo "                 is cloned into code/ and receives no workflow files"
-echo "  contribution – private devmeta repository for a contribution to someone else's"
-echo "                 project; your fork is cloned into code/"
-read -p "Profile [project/own-oss/contribution] (default: project): " PROFILE <"$TTY"
-PROFILE=${PROFILE:-project}
-case "$PROFILE" in
-    project|own-oss|contribution) ;;
-    *) echo -e "${RED}Error:${NC} unknown profile: $PROFILE"; exit 1 ;;
-esac
-
-read -p "Project name: " PROJECT_NAME <"$TTY"
-if [ -z "$PROJECT_NAME" ]; then
-    echo -e "${RED}Error:${NC} project name cannot be empty."
-    exit 1
-fi
-
-if [ "$PROFILE" = "project" ]; then
-    read -p "Remote URL (Enter – configure later): " REMOTE_URL <"$TTY"
+if [ "$ASSUME_YES" = true ]; then
+    env_answers
 else
-    read -p "Remote URL of this private devmeta repository (Enter – configure later): " REMOTE_URL <"$TTY"
-    if [ "$PROFILE" = "own-oss" ]; then
-        read -p "Clone URL of your public code repository (Enter – clone into code/ later): " CODE_REPO <"$TTY"
-    else
-        read -p "Clone URL of your fork (Enter – clone into code/ later): " CODE_REPO <"$TTY"
-        read -p "URL of the original (upstream) repository: " UPSTREAM_REPO <"$TTY"
-        if [ -z "$UPSTREAM_REPO" ]; then
-            echo -e "${RED}Error:${NC} the contribution profile needs the upstream repository."
-            exit 1
+    # Check: directory is not empty
+    NON_GIT=$(find . -mindepth 1 -maxdepth 1 -not -name ".git" | wc -l)
+    if [ "$NON_GIT" -gt 0 ]; then
+        echo -e "${YELLOW}Warning:${NC} directory is not empty."
+        echo "  Will be overwritten: WORKFLOW.md and the template files in .claude/"
+        echo "  Kept if they exist: CLAUDE.md, .claude/settings.json, files in .context/ and docs/"
+        echo "  .gitignore will be appended (not overwritten)."
+        echo ""
+        read -p "Continue? [y/N]: " OVERWRITE_CONFIRM <"$TTY"
+        if [[ "$OVERWRITE_CONFIRM" != "y" && "$OVERWRITE_CONFIRM" != "Y" ]]; then
+            echo "Cancelled."
+            exit 0
         fi
-        read -p "Upstream default branch (default: main): " UPSTREAM_BRANCH <"$TTY"
-        UPSTREAM_BRANCH=${UPSTREAM_BRANCH:-main}
+        echo ""
     fi
-fi
-
-# --- Language ---
-echo ""
-read -p "One language for everything (English), or configure per area? [one/multi]: " LANG_MODE <"$TTY"
-
-if [[ "$LANG_MODE" == "multi" ]]; then
-    echo "  (Workflow docs are always in English)"
-    read -p "  Communication language (ru/en/...): " COMM_LANG <"$TTY"
-    read -p "  .context/ files language (ru/en/...): " CONTEXT_LANG <"$TTY"
-    read -p "  Code comments language (ru/en/...): " CODE_LANG <"$TTY"
-else
-    COMM_LANG="English"
-    CONTEXT_LANG="English"
-    CODE_LANG="English"
+    echo -e "${BLUE}workflow-template – initializing new project${NC}"
+    echo ""
+    ask_answers
 fi
 
 echo ""
-if [ "$PROFILE" = "project" ]; then
-    read -p "Hide assistant files from repository? (CLAUDE.md, WORKFLOW.md, .claude/, .context/ → .git/info/exclude) [y/N]: " HIDE_FILES <"$TTY"
+if [ "$GIT_INIT" = true ]; then
+    echo "No git repository here: git init"
+    # The workflow expects main; "git init -b" needs git 2.28, symbolic-ref works on any.
+    git init -q
+    git symbolic-ref HEAD refs/heads/main
 fi
-read -p "Hide assistant from commit messages? [y/N]: " HIDE_COMMITS <"$TTY"
-
-echo ""
-DO_COMMIT="n"
-read -p "Create initial commit? [y/N]: " DO_COMMIT <"$TTY"
-
-# --- Branches ---
-if [ "$PROFILE" = "contribution" ]; then
-    # Someone else's project: task branches from upstream, every task ends in a PR.
-    BRANCH_MODEL=trunk
-    MERGE_MODE=pr
-else
-echo ""
-echo "Branch model:"
-echo "  trunk – main + feature/* (simplest; good for working alone with the agent)"
-echo "  dev   – main + dev + feature/* + hotfix/* (releases: dev → main manually)"
-read -p "Branch model [trunk/dev] (default: trunk): " BRANCH_MODEL <"$TTY"
-BRANCH_MODEL=${BRANCH_MODEL:-trunk}
-if [[ "$BRANCH_MODEL" != "trunk" && "$BRANCH_MODEL" != "dev" ]]; then
-    echo -e "${RED}Error:${NC} branch model must be trunk or dev."
-    exit 1
-fi
-echo "Merge mode:"
-echo "  local – /close merges the task branch on this machine (ff-only, no push)"
-echo "  pr    – /close pushes the task branch and opens a pull request (team work)"
-read -p "Merge mode [local/pr] (default: local): " MERGE_MODE <"$TTY"
-MERGE_MODE=${MERGE_MODE:-local}
-if [[ "$MERGE_MODE" != "local" && "$MERGE_MODE" != "pr" ]]; then
-    echo -e "${RED}Error:${NC} merge mode must be local or pr."
-    exit 1
-fi
-fi
-
-echo ""
-echo "  Profile:        $PROFILE"
-echo "  Project:        $PROJECT_NAME"
-[ -n "${CODE_REPO:-}" ] && echo "  Code repo:      $CODE_REPO → code/"
-[ -n "${UPSTREAM_REPO:-}" ] && echo "  Upstream:       $UPSTREAM_REPO ($UPSTREAM_BRANCH)"
-[ -n "$REMOTE_URL" ] && echo "  Remote:         $REMOTE_URL"
-echo "  Communication:  $COMM_LANG"
-echo "  Context files:  $CONTEXT_LANG"
-echo "  Code comments:  $CODE_LANG"
-echo "  Workflow docs:  English"
-if [ "$PROFILE" != "project" ]; then
-    echo "  Assistant: in this private devmeta repository"
-elif [[ "$HIDE_FILES" == "y" || "$HIDE_FILES" == "Y" ]]; then
-    echo "  Assistant: hidden (exclude)"
-else
-    echo "  Assistant: visible in repo"
-fi
-if [[ "$HIDE_COMMITS" == "y" || "$HIDE_COMMITS" == "Y" ]]; then
-    echo "  Commits:   no attribution"
-else
-    echo "  Commits:   with attribution"
-fi
-if [[ "$DO_COMMIT" == "y" || "$DO_COMMIT" == "Y" ]]; then
-    echo "  Commit:    create"
-else
-    echo "  Commit:    skip"
-fi
-echo "  Branches:  $BRANCH_MODEL model, $MERGE_MODE merge"
-echo ""
-read -p "Continue? [y/N]: " CONFIRM <"$TTY"
-if [[ "$CONFIRM" != "y" && "$CONFIRM" != "Y" ]]; then
-    echo "Cancelled."
-    exit 0
-fi
-
-echo ""
 
 # Save existing .gitignore
 EXISTING_GITIGNORE=""
@@ -604,21 +923,22 @@ EXISTING_GITIGNORE=""
 fetch_template
 prepare_template
 
-# Workflow files are replaced; project documents in docs/ are never overwritten.
+# Workflow files are replaced. The project's CLAUDE.md and its files in .context/ and
+# docs/ are never overwritten: only the missing ones are added.
 for item in "$TEMPLATE_DIR"/* "$TEMPLATE_DIR"/.[!.]*; do
     [ -e "$item" ] || continue
-    [ "$(basename "$item")" = "docs" ] && continue
+    case "$(basename "$item")" in
+        docs|.context|CLAUDE.md) continue ;;
+    esac
     cp -a "$item" .
 done
-if [ -d "$TEMPLATE_DIR/docs" ]; then
-    # Explicit check instead of "cp -n": its behavior differs between cp versions.
-    # -L also keeps a broken symlink, which -e reports as missing.
-    while IFS= read -r -d '' src; do
-        dst="docs/${src#"$TEMPLATE_DIR/docs/"}"
-        if [ -e "$dst" ] || [ -L "$dst" ]; then continue; fi
-        mkdir -p "$(dirname "$dst")"
-        cp "$src" "$dst"
-    done < <(find "$TEMPLATE_DIR/docs" -type f -print0)
+copy_missing .context
+copy_missing docs
+CLAUDE_KEPT=false
+if [ -e CLAUDE.md ] || [ -L CLAUDE.md ]; then
+    CLAUDE_KEPT=true
+else
+    cp "$TEMPLATE_DIR/CLAUDE.md" CLAUDE.md
 fi
 
 # Process .gitignore: append the template lines inside markers, so uninstall.sh can
@@ -644,12 +964,19 @@ if [[ "$HIDE_FILES" == "y" || "$HIDE_FILES" == "Y" ]]; then
     } >> "$EXCLUDE_FILE"
 fi
 
-# Disable attribution in commits
+# Disable attribution in commits. The project's own settings.json stays.
+SETTINGS_WRITTEN=false
+SETTINGS_KEPT=false
 if [[ "$HIDE_COMMITS" == "y" || "$HIDE_COMMITS" == "Y" ]]; then
-    mkdir -p .claude
-    echo '{
+    if [ -e .claude/settings.json ] || [ -L .claude/settings.json ]; then
+        SETTINGS_KEPT=true
+    else
+        mkdir -p .claude
+        echo '{
   "attribution": { "commit": "", "pr": "" }
 }' > .claude/settings.json
+        SETTINGS_WRITTEN=true
+    fi
 fi
 
 # Write the manifest: the files the template owns, their hashes, and the file the
@@ -658,7 +985,7 @@ MANIFEST_LINES=""
 while IFS= read -r path; do
     MANIFEST_LINES+="file $(file_hash "$TEMPLATE_DIR/$path") $path"$'\n'
 done < <(owned_files "$TEMPLATE_DIR")
-if [[ "$HIDE_COMMITS" == "y" || "$HIDE_COMMITS" == "Y" ]]; then
+if [ "$SETTINGS_WRITTEN" = true ]; then
     MANIFEST_LINES+="installer $(file_hash .claude/settings.json) .claude/settings.json"$'\n'
 fi
 mkdir -p "$MANIFEST_DIR"
@@ -706,7 +1033,22 @@ fi
 
 echo ""
 echo -e "${GREEN}Done!${NC} Project \"$PROJECT_NAME\" initialized."
+if [ "$CLAUDE_KEPT" = true ]; then
+    echo ""
+    echo "CLAUDE.md is kept. The template CLAUDE.md with your values: $CLAUDE_BASE."
+    echo "Carry its workflow sections into your CLAUDE.md."
+fi
+if [ "$SETTINGS_KEPT" = true ]; then
+    echo ""
+    echo ".claude/settings.json is kept. To hide the assistant from commits, add to it:"
+    echo '  "attribution": { "commit": "", "pr": "" }'
+fi
+CODE_WHERE="the project"
+[ "$PROFILE" != "project" ] && CODE_WHERE="code/"
 echo ""
 echo "Next steps:"
-echo "  1. Launch CC and say: 'Read CLAUDE.md and help me fill in the remaining placeholders'"
-[ -z "$REMOTE_URL" ] && echo "  2. Add remote: git remote add origin <url>"
+echo "  1. Launch CC and say: 'Fill in the placeholders of CLAUDE.md and"
+echo "     .context/blueprint.md from the code of $CODE_WHERE'"
+if [ -z "$REMOTE_URL" ]; then
+    echo "  2. Add remote: git remote add origin <url>"
+fi
