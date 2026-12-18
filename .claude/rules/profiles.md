@@ -2,11 +2,11 @@
 
 `PROFILE` in `.claude/workflow.conf` says where the code and the context live.
 
-| `PROFILE` | Code (`CODE_DIR`) | ADRs (`DECISIONS_DIR`) | Product (`PRODUCT_FILE`) |
-| --- | --- | --- | --- |
-| `project` | this repository (`.`) | `docs/decisions` | `docs/product.md` |
-| `own-oss` | `code/` – your public repository | `code/docs/decisions` – public | `docs/product.md` – private |
-| `contribution` | `code/` – your fork of someone else's project | `none` | `none` |
+| `PROFILE`      | Code (`CODE_DIR`)                             | ADRs (`DECISIONS_DIR`)         | Product (`PRODUCT_FILE`)    |
+| -------------- | --------------------------------------------- | ------------------------------ | --------------------------- |
+| `project`      | this repository (`.`)                         | `docs/decisions`               | `docs/product.md`           |
+| `own-oss`      | `code/` – your public repository              | `code/docs/decisions` – public | `docs/product.md` – private |
+| `contribution` | `code/` – your fork of someone else's project | `none`                         | `none`                      |
 
 ## Devmeta profiles (`own-oss`, `contribution`)
 

@@ -7,4 +7,4 @@ One file per decision: `YYYY-MM-DD-<slug>.md`. New decisions – `/record`.
 ## Active
 
 | Date | Decision |
-| --- | --- |
+| ---- | -------- |

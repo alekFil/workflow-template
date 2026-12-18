@@ -25,9 +25,9 @@ Settings – `.claude/workflow.conf`; cards and acceptance scripts –
 
 ## Choose the path
 
-| Path | When |
-| --- | --- |
-| Runner | Code, and any result a script can check |
+| Path    | When                                                   |
+| ------- | ------------------------------------------------------ |
+| Runner  | Code, and any result a script can check                |
 | By hand | Text the owner judges: skills, rules, cards, documents |
 
 Tell the owner the chosen path in one sentence. The owner can change it.

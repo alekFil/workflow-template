@@ -74,14 +74,14 @@ commits that are not on the remote – stop and report. Never stash or reset.
 
 ### 4. Determine commit type and order
 
-| Prefix | When to use |
-| --- | --- |
-| `feat:` | new functional code |
-| `fix:` | bug fix |
-| `docs:` | documentation only |
-| `refactor:` | refactoring without behavior change |
-| `test:` | adding or changing tests |
-| `chore:` | infrastructure, configuration, dependencies |
+| Prefix      | When to use                                 |
+| ----------- | ------------------------------------------- |
+| `feat:`     | new functional code                         |
+| `fix:`      | bug fix                                     |
+| `docs:`     | documentation only                          |
+| `refactor:` | refactoring without behavior change         |
+| `test:`     | adding or changing tests                    |
+| `chore:`    | infrastructure, configuration, dependencies |
 
 If changes are mixed – split into multiple commits. The task card goes first
 (`docs: plan <slug>`), then the implementation.

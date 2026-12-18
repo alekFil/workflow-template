@@ -7,10 +7,10 @@ Settings referenced below – `.claude/workflow.conf`.
 Text that several branches edit is a source of merge conflicts. Every shared file
 belongs to one class:
 
-| Class | Files | Rule |
-| --- | --- | --- |
-| Entity collections | ADRs, task cards, retros, discussions | one file per entity; any index is generated |
-| Derived state | `.context/status.md`, `<DECISIONS_DIR>/README.md` | generated only; on conflict regenerate, never merge by hand |
+| Class              | Files                                                                 | Rule                                                                                                |
+| ------------------ | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Entity collections | ADRs, task cards, retros, discussions                                 | one file per entity; any index is generated                                                         |
+| Derived state      | `.context/status.md`, `<DECISIONS_DIR>/README.md`                     | generated only; on conflict regenerate, never merge by hand                                         |
 | Curated singletons | `<PRODUCT_FILE>`, `.context/blueprint.md`, `CLAUDE.md`, `WORKFLOW.md` | edited rarely and on purpose; the agent proposes edits and applies them only after the owner agrees |
 
 `.context/status.md` is not committed (`.gitignore`): `/report` regenerates it.
