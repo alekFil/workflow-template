@@ -36,6 +36,9 @@ Also worth setting up early:
   `.claude/skills/polish/rules-format.md`. `no-dead-code.md` is a starter example:
   remove it when you have your own rules. The other files are workflow and text
   rules of the template: keep them.
+- Changes of the workflow itself go into `.claude/rules/project-workflow.md`, not
+  into the skills and rules of the template: an update of the template replaces
+  those.
 
 ## Commands
 
@@ -60,7 +63,7 @@ run only when you type them; the rest Claude may also start on a matching reques
 | `/sync` |  | Compare code with documentation, suggest edits |
 | `/summary` | `[note]` | After a task or release: report, sync, commit, close – without stops |
 | `/retro` |  | Analyze history → write a retro → propose task cards and ADR candidates |
-| `/organize` |  | Discuss and edit the workflow itself: skills, rules, `CLAUDE.md` |
+| `/organize` |  | Discuss and edit the workflow itself: `CLAUDE.md`, `.claude/rules/project-workflow.md` |
 | `/writing-style` |  | Russian prose style – only when you ask for it |
 
 Helper script:
@@ -72,6 +75,7 @@ Helper script:
 .claude/scripts/workflow.sh adr-index   # regenerate docs/decisions/README.md
 .claude/scripts/workflow.sh bootstrap   # devmeta: clone code/, install the leak guard
 .claude/scripts/workflow.sh finish-merge <branch> <target>   # after a merge: update target, delete branch
+.claude/scripts/workflow.sh update [--yes]   # update the workflow files from the template
 ```
 
 ## Branches
@@ -173,8 +177,8 @@ files for `COPY` next to it: the directory `.claude/runner/` is the build contex
 - An image older than 7 days is rebuilt with `--pull --no-cache`, so `claude` and the
   packages stay current. If the rebuild fails, the run uses the old image and says so
   in `notes`.
-- A new installation of the template replaces `.claude/runner/`: carry your edits
-  over.
+- An update of the template replaces `.claude/runner/`. If you changed a file there,
+  the update asks whether to keep it.
 
 Set `RUNNER_IMAGE` to use a ready image instead: it needs `claude`, git, `python3` and
 bash in `PATH`. Then the runner does not build or update anything.
@@ -315,6 +319,27 @@ ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt \
    → /retro
 ```
 
+## Updating the workflow
+
+The template is the reference. `.claude/scripts/workflow.sh update` brings the
+workflow files to the current template: it runs `install.sh` of the template, which
+reads the install manifest `.claude/workflow-template/manifest`.
+
+- `WORKFLOW.md` and the files of `.claude/skills/`, `.claude/rules/`,
+  `.claude/scripts/`, `.claude/runner/` are replaced. Files the template removed are
+  deleted.
+- If you changed a template file, the update asks: keep yours or take the new one.
+  The default is keep. The summary names these files.
+- `CLAUDE.md`, `.context/`, `docs/` and your own files in `.claude/` stay. For
+  `CLAUDE.md` the update prints the diff of the template version.
+- `.claude/workflow.conf` keeps your values. For a new key the update asks, the
+  default is the template value.
+- Your additions to the workflow live in `.claude/rules/project-workflow.md`: the
+  template does not ship this file.
+- The update needs a clean working tree. It commits once on the new branch
+  `feature/workflow-update-<YYYY-MM-DD>`; devmeta profiles commit to the current
+  branch. `--yes` takes the default answers without questions.
+
 ## Commits
 
 Format: `type: description`, trailer `Task: <slug>` on implementation commits.
@@ -345,7 +370,8 @@ Profiles below and `.claude/workflow.conf`.
 | `.context/history/retros/` | Retrospectives |
 | `.context/notes/` | Your private notes – not committed |
 | `.claude/workflow.conf` | Profile, branch model, merge mode, hosting, paths |
-| `.claude/rules/` | Workflow, text and project rules |
+| `.claude/rules/` | Workflow, text and project rules; your workflow additions – `project-workflow.md` |
+| `.claude/workflow-template/` | Install manifest for the update – do not edit |
 
 ## Profiles
 

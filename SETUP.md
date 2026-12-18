@@ -50,6 +50,45 @@ WT_SOURCE=~/projects/workflow-template bash ~/projects/workflow-template/scripts
 
 ---
 
+## Update
+
+Run the same installer in a project that has the workflow. Since this version, the
+installer writes the install manifest `.claude/workflow-template/manifest`. With the
+manifest, the installer updates the workflow:
+
+```bash
+.claude/scripts/workflow.sh update        # asks about your changed files
+.claude/scripts/workflow.sh update --yes  # default answers, no questions
+```
+
+`workflow.sh update` runs `install.sh` of `main`. `WT_REF` and `WT_SOURCE` work as for
+the installation. Without `workflow.sh`, run `install.sh` directly; pass `--yes` with
+`bash -s -- --yes`.
+
+The template is the reference: the update replaces whole files.
+
+| What | Update |
+| --- | --- |
+| `WORKFLOW.md`, `.claude/skills/`, `.claude/rules/`, `.claude/scripts/`, `.claude/runner/` | replaced by the new version; files the template removed are deleted |
+| A template file you changed after the installation | the update asks: keep yours or take the new one. The default is keep |
+| `CLAUDE.md` | not changed; the update prints the diff of the template `CLAUDE.md` |
+| `.claude/workflow.conf` | your values stay; for a new key the update asks, the default is the template value |
+| `.gitignore` | the template block is updated in place |
+| `.context/`, `docs/`, other files of `.claude/` | not changed |
+
+Put your additions to the workflow into `.claude/rules/project-workflow.md`. The
+template does not ship this file, so the update never touches it.
+
+The update needs a clean working tree. It creates the branch
+`feature/workflow-update-<YYYY-MM-DD>` from the current branch and makes one commit.
+Review the branch and merge it as any task branch. Devmeta profiles commit to the
+current branch. If nothing changed, the update creates no branch and no commit.
+
+A project installed without the manifest, by an older installer or by hand, is not
+updated: the installer stops and changes nothing.
+
+---
+
 ## Uninstall
 
 To remove the assistant from a project:
@@ -59,6 +98,10 @@ curl -fsSL https://raw.githubusercontent.com/alekFil/workflow-template/main/scri
 ```
 
 The script removes the assistant files and cleans up related entries from `.gitignore` and `.git/info/exclude`. No commit is created – stage and commit the changes manually.
+
+With the install manifest the script removes from `.claude/` only the files the
+template installed, the manifest and `workflow.conf`. Your own files in `.claude/` stay,
+and the script lists them. Without the manifest it removes the whole `.claude/`.
 
 ---
 

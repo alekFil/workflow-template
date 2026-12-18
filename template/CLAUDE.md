@@ -54,7 +54,7 @@ also read the current task card. Paths and profile – `.claude/workflow.conf`.
 
 The owner switches modes with skills. Each skill holds its full instructions.
 
-- `/organize` – workflow organization: `CLAUDE.md`, `WORKFLOW.md`, skills, rules
+- `/organize` – workflow organization: `CLAUDE.md`, `.claude/rules/project-workflow.md`
 - `/architect` – architecture discussion and the task plan, no code
 - `/dev` – implementation of the plan on a feature branch
 
@@ -76,6 +76,10 @@ Rules in `.claude/rules/` load automatically:
 - `skill-boundaries.md` – a skill does not run its neighbor automatically
 - `text-conventions.md`, `markdown-conventions.md`, `technical-text-style.md` – text
   and markup
+
+The template owns the skills and rules it installed: `.claude/scripts/workflow.sh
+update` replaces them. Changes of the workflow for this project go into
+`.claude/rules/project-workflow.md`, which the update never touches.
 
 ## Key architecture rules
 
