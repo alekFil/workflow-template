@@ -4,6 +4,7 @@ status: next
 priority: 1
 created: 2026-12-18
 milestone: factory-remote
+depends: rehearsal-in-template
 ---
 
 # Пилот: лидеры двух проектов через Remote Control
