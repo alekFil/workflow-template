@@ -47,7 +47,9 @@ curl -fsSL https://raw.githubusercontent.com/alekFil/workflow-template/main/scri
 ```
 
 Scenario 3: the same command with `--take-over` and the old workflow paths to
-delete. A path you do not list stays as a file of the project:
+delete. A path you do not list stays as a file of the project. If a folder holds a
+skill or command the user called the project's own, list the old files one by one,
+not the folder:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/alekFil/workflow-template/main/scripts/install.sh \
