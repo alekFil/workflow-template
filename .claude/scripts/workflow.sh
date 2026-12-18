@@ -5,7 +5,7 @@
 #   workflow.sh tasks       list open task cards (in-progress first, then by priority)
 #   workflow.sh tasks --all also list rejected cards
 #   workflow.sh roadmap     open task cards grouped by milestone, with dependencies
-#   workflow.sh done        list closed tasks from "Closes-Task:" commit trailers
+#   workflow.sh done        list closed tasks from "Closes-Task:" lines of commits
 #   workflow.sh bootstrap   devmeta profiles: clone the code repository into
 #                           CODE_DIR, add the upstream remote, install the leak guard
 #   workflow.sh hosting     where pull requests live: github, gitlab or other
@@ -194,10 +194,34 @@ roadmap() {
 }
 
 done_tasks() {
-    # Closed tasks are recorded as "Closes-Task: <slug>" trailers in the commit that
-    # deletes the card (in the context repository); "Milestone:" is optional.
-    git log --date=short --format='%h %ad %(trailers:key=Closes-Task,valueonly,separator=%x2C) %(trailers:key=Milestone,valueonly,separator=%x2C)' \
-        | awk 'NF >= 3'
+    # A closed task is a line "Closes-Task: <slug>" in the commit that deletes the card
+    # (in the context repository); "Milestone: <value>" is optional. The lines may sit
+    # in any paragraph: git sees trailers only in the last one, and a separate
+    # "Co-Authored-By:" paragraph after them would hide the task.
+    # Each commit starts with a header line marked by \036, then its message.
+    git log --date=short --format='%x1e%h %ad%n%B' | awk '
+        function flush() {
+            if (head != "" && slugs != "") printf "%s %s %s\n", head, slugs, ms
+            head = ""; slugs = ""; ms = ""
+        }
+        # The value: one token of a-z0-9-, optional blanks around it (CRLF too).
+        function value(line, key,    v) {
+            v = substr(line, length(key) + 1)
+            sub(/^[ \t]+/, "", v)
+            sub(/[ \t\r]+$/, "", v)
+            return v ~ /^[a-z0-9-]+$/ ? v : ""
+        }
+        index($0, "\036") == 1 { flush(); head = substr($0, 2); next }
+        index($0, "Closes-Task:") == 1 {
+            v = value($0, "Closes-Task:")
+            if (v != "") slugs = slugs (slugs == "" ? "" : ",") v
+            next
+        }
+        index($0, "Milestone:") == 1 {
+            v = value($0, "Milestone:")
+            if (v != "") ms = ms (ms == "" ? "" : ",") v
+        }
+        END { flush() }'
 }
 
 bootstrap() {
