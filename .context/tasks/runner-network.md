@@ -1,6 +1,6 @@
 ---
 title: "Runner: доступ в сеть по списку адресов"
-status: next
+status: in-progress
 priority: 5
 created: 2026-12-17
 milestone: factory-project
@@ -59,3 +59,137 @@ depends: runner-dockerfile
   сертификат прокси через `.claude/runner/Dockerfile` и поведение `open`.
 - В этом репозитории остается `RUNNER_ISOLATION=none`.
 - ADR не пишет агент: кандидаты идут в отчет.
+
+## Plan
+
+### Context
+
+Runner при `RUNNER_ISOLATION=docker` запускает агента и проверки в сети
+`workflow-runner` без ограничений выхода. Задача закрывает выход наружу: при
+`RUNNER_NETWORK=allowlist` контейнеры запуска выходят только через прокси Runner со
+списком хостов.
+Depends on: `runner-dockerfile` (сеть `workflow-runner`, образ из `.claude/runner/`).
+
+Решения плана:
+
+- Прокси – код на Python в самом `runner.py`, вход `runner.py --proxy`. Runner
+  копирует свой файл в `<run_dir>/proxy/` и монтирует каталог только для чтения в
+  контейнер прокси. Контейнер прокси использует образ запуска: в нем уже есть
+  `python3`. Отдельный образ (squid, tinyproxy) не нужен, и сборка не тянет его через
+  корпоративный прокси.
+- Список по умолчанию – константа `DEFAULT_ALLOW_HOSTS` в `runner.py`:
+  `api.anthropic.com`, `pypi.org`, `files.pythonhosted.org`, `registry.npmjs.org`.
+  `RUNNER_ALLOW_HOSTS` проекта дополняет его. Запись – имя хоста или `*.домен` для
+  поддоменов.
+- Каждый запуск создает внутреннюю сеть `workflow-runner-<run>` (`--internal`).
+  Агент, проверки и `claude auth status` стоят только в ней. Прокси стоит в ней и в
+  сети `workflow-runner`, через которую выходит наружу.
+- Прокси отказывает хосту вне списка и адресу, который не является публичным
+  (`is_global`): так агент не достает контейнеры других запусков и сервисы хоста.
+  Исключение – хосты `RUNNER_ALLOW_HOSTS`: владелец перечисляет их сознательно,
+  например внутренний реестр.
+- Корпоративный прокси: Runner берет `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY` (и
+  строчные варианты) своего окружения и передает их только контейнеру прокси, по
+  имени переменной, не в аргументах. Прокси Runner делает `CONNECT` через
+  корпоративный прокси с `Proxy-Authorization: Basic`. Сборка образа получает
+  `--build-arg HTTPS_PROXY` и другие по имени: Docker не пишет эти аргументы в
+  историю образа. Адрес `localhost` или схема не `http` – статус `error` до запуска.
+- Агент получает `HTTPS_PROXY`, `HTTP_PROXY` (обоих регистров) с адресом прокси
+  Runner, `NO_PROXY=localhost,127.0.0.1` и
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`: телеметрия не засоряет отказы.
+- Отказ: прокси отвечает `403` с текстом «добавь хост в `RUNNER_ALLOW_HOSTS`» и пишет
+  `runner proxy: denied <host>` в свой журнал. Runner сохраняет журнал в
+  `proxy.log` каталога запуска и пишет хосты отказов в `notes`.
+- Остановка: Runner удаляет контейнер прокси и внутреннюю сеть в `main` после
+  `execute` при любом исходе, до удаления тега образа. Перед этой уборкой Runner
+  игнорирует сигналы остановки: запуск уже кончился.
+- `open` – как сейчас: сеть `workflow-runner`, без прокси и без переменных прокси.
+  За корпоративным прокси без прямого выхода `open` не работает: WORKFLOW.md
+  советует `allowlist`.
+
+Уточнения после `/check-plan`:
+
+- Клиент Docker добавляет прокси из `proxies` в `~/.docker/config.json` в каждый
+  `docker run`. При `allowlist` Runner задает агенту и проверкам все 10 переменных
+  явно: `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `FTP_PROXY`, `ALL_PROXY` в обоих
+  регистрах.
+- Порядок проверок прокси: сначала имя по списку, потом один резолв и проверка
+  адреса, потом соединение с проверенным адресом. Имя вне списка прокси не резолвит.
+- С вышестоящим прокси прокси Runner проверяет только имя: резолв делает
+  корпоративный прокси. Хост из `NO_PROXY` идет напрямую, с резолвом и проверкой
+  адреса.
+- Адрес корпоративного прокси без схемы считается `http://`. Вход только Basic.
+  Runner маскирует пароль в исходном и в URL-кодированном виде.
+- Сборка получает `--build-arg` обоих регистров: `apt` читает только `http_proxy`.
+  Образ `FROM` и `RUNNER_IMAGE` скачивает демон Docker: WORKFLOW.md описывает прокси
+  демона.
+- Контейнер прокси получает флаги `contained()`: `--user`, `--cap-drop ALL`,
+  `no-new-privileges`, метку `workflow-runner=<run>`; без `--rm`, чтобы журнал
+  остался. Сеть запуска получает ту же метку. Runner запоминает имена до создания.
+  Срок ожидания запуска прокси – 30 с, затем `error`.
+- `test_real_docker` проверяет при `allowlist`: прямой выход и шлюз сети закрыты,
+  внешний DNS не отвечает, прокси отказывает `example.com` и пускает `pypi.org`.
+  Проверка подсети `workflow-runner` остается для режима `open`.
+
+### What to implement
+
+1. `runner.py`: ключи `RUNNER_NETWORK` (по умолчанию `allowlist`) и
+   `RUNNER_ALLOW_HOSTS` в `CONF_DEFAULTS`; проверка значения и имен хостов в
+   `load_settings` – `error` до запуска агента.
+2. `runner.py`: прокси – разбор адреса вышестоящего прокси, сопоставление хоста со
+   списком, `NO_PROXY`, `CONNECT` и простой HTTP (`Connection: close`), проверка
+   публичного адреса, журнал отказов; вход `--proxy` в `main`.
+3. `runner.py`: запуск прокси (`docker run -d`, `docker network connect`, ожидание
+   строки `listening` в `docker logs`), сеть запуска, переменные прокси в
+   `contained()`, `--build-arg` прокси в сборке, уборка `stop_proxy()` с `proxy.log`
+   и `notes`, маскировка пароля корпоративного прокси в сохраняемых текстах.
+4. Копия в `template/.claude/scripts/runner.py`.
+5. `workflow.conf` обоих слоев: `RUNNER_NETWORK=allowlist`, `RUNNER_ALLOW_HOSTS=` с
+   комментарием.
+6. `template/WORKFLOW.md`, раздел «Runner»: сеть, `RUNNER_NETWORK`,
+   `RUNNER_ALLOW_HOSTS`, что делать при отказе, работа за корпоративным прокси
+   (цепочка, корневой сертификат через `.claude/runner/Dockerfile`, поведение `open`).
+7. Тесты `scripts/tests/test_runner.py`: фейковый docker понимает `run -d`, `logs`,
+   `network connect`, `network rm`; тесты сетей обоих режимов, отказов в `notes`,
+   уборки при таймауте и сигнале, неизвестного `RUNNER_NETWORK`, корпоративного
+   прокси (пароль не в аргументах docker и не у агента, `--build-arg` по имени);
+   тесты прокси в процессе с локальным сервером и фейковым вышестоящим прокси;
+   `test_real_docker` проверяет прямой выход и отказ прокси в настоящем контейнере.
+
+### Files
+
+Edit:
+
+- `.claude/scripts/runner.py` – настройки, прокси, сети, уборка
+- `template/.claude/scripts/runner.py` – копия
+- `.claude/workflow.conf`, `template/.claude/workflow.conf` – новые ключи
+- `template/WORKFLOW.md` – раздел «Runner»
+- `scripts/tests/test_runner.py` – фейковый docker и новые тесты
+
+### Constraints
+
+- Пароль корпоративного прокси не попадает в аргументы `docker`, в контейнер агента
+  и проверок, в образ, в `proxy.log`, `result.json` и журнал агента.
+- Агент не получает адрес корпоративного прокси.
+- `open` не меняет поведение `runner-dockerfile`.
+- `RUNNER_ISOLATION=none` не меняет поведение.
+- В этом репозитории остается `RUNNER_ISOLATION=none`.
+- Obvious bug or tech debt directly on the path: fix and document in "Changes along
+  the way".
+
+### Verification
+
+- `python3 scripts/tests/test_runner.py` – OK.
+- `WT_DOCKER_TESTS=1 python3 scripts/tests/test_runner.py` – OK: в настоящем
+  контейнере прямой выход закрыт, прокси отказывает хосту вне списка, отказ виден в
+  `notes`, после запуска нет контейнеров и сетей с меткой запуска.
+- `bash scripts/tests/install-docs.sh` – OK.
+- `cmp .claude/scripts/runner.py template/.claude/scripts/runner.py` – без отличий.
+- Поиск длинного тире по измененным файлам – 0 строк.
+
+### Changes along the way
+
+## ADR candidates
+
+- Выход контейнеров Runner только через свой прокси со списком хостов, прокси на
+  Python внутри `runner.py` вместо squid.
