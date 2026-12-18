@@ -72,12 +72,28 @@ Tell the owner the chosen path in one sentence. The owner can change it.
    decisions and what it did not check. Check here what can be checked here. Read the
    places only a person can judge. Where the report contradicts the JSON (push, pull
    request, status), the JSON is right.
-9. **Report.** Status, the pull request link, the decisions of the agent, your review,
-   the use of the limits (`rate_limit`). Then:
-   - `MERGE_MODE=pr`: start `.claude/scripts/workflow.sh watch-merge <branch> <target>`
-     in the background. On `MERGED` run the command from `next` and report.
-   - `MERGE_MODE=local`: the command in `next` merges the branch. Run it only after
-     the owner agrees.
+9. **Keep the checks.** The acceptance outlives the task: otherwise the project checks
+   only the current task and misses regressions in the old ones. When the task is
+   done (`finished`, or `check-failed` that you fixed with the owner's «yes»), read
+   the copy of the script: `accept.sh` next to the `log` of the JSON. On the task
+   branch, before the owner merges, turn each check into a permanent one:
+   - the logic of the code – a test of the project in its own framework, so the
+     project check (`RUNNER_CHECK`) runs it on every task;
+   - behaviour that shows only on a running application – a file in `run/checks/`,
+     if the project has it (`/rehearsal`): every rehearsal runs all of them;
+   - a check the tests of the agent already cover – skip it and name it in the
+     report.
+
+   Run the project check, commit `test: keep the acceptance of <slug>` with
+   `Task: <slug>` and push the task branch: the pull request updates. Two levels stay
+   apart: the project check is fast and runs on every task; the full `run/checks/`
+   runs in a rehearsal before a rollout.
+10. **Report.** Status, the pull request link, the decisions of the agent, your
+    review, the kept checks, the use of the limits (`rate_limit`). Then:
+    - `MERGE_MODE=pr`: start `.claude/scripts/workflow.sh watch-merge <branch>
+      <target>` in the background. On `MERGED` run the command from `next` and report.
+    - `MERGE_MODE=local`: the command in `next` merges the branch. Run it only after
+      the owner agrees.
 
 If the run fails, name the status, the `reason` and the options. The log and the
 sandbox are in `~/.cache/workflow-runner/`. A repeated run also needs the owner's
@@ -91,6 +107,8 @@ sandbox are in `~/.cache/workflow-runner/`. A repeated run also needs the owner'
 - The script prints one line per check, so the reason of a failure is visible.
 - The agent does not see the script: the card holds neither its text nor its path.
 - The script decides "passed or not". Never call a failed task done.
+- A kept check changes or goes away only when an ADR cancels the behaviour. A failing
+  kept check is a regression until the cause is found in the code.
 
 ## By hand path
 

@@ -133,6 +133,11 @@ Before the run:
 The result is JSON: `status`, `pull_request`, `report` of the agent and `next`, the
 command that finishes the task after the merge.
 
+The acceptance outlives the task. After the review `/lead` turns the checks of
+`accept.sh` into tests of the project, or into files of `run/checks/` for behaviour
+on a running application, and pushes them to the same pull request. The project
+check runs the tests on every task; a rehearsal runs all of `run/checks/`.
+
 | Status | Meaning |
 | --- | --- |
 | `finished` | The task is done and the checks pass |

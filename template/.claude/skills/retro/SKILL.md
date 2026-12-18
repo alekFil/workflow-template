@@ -1,6 +1,6 @@
 ---
 name: retro
-description: "Retrospective: count the period by metrics – commits, cards, actions of the last retro, runner runs – on one screen, write a short file to .context/history/retros/ and turn actions into task cards. Use when the owner types /retro."
+description: "Retrospective: count the period by metrics – commits, cards, actions of the last retro, permanent checks, runner runs – on one screen, write a short file to .context/history/retros/ and turn actions into task cards. Use when the owner types /retro."
 ---
 
 # Retrospective
@@ -43,6 +43,14 @@ card.
 - closed in the period: lines of `workflow.sh done` after the start;
 - open longer than 30 days: open cards by their `created` field.
 
+**Checks.** The size and time of the permanent checks:
+
+- tests of the project: their number and the time of the project check
+  (`RUNNER_CHECK`), if a recent run shows it;
+- `run/checks/`, if the project has it: the number of files and the time of the last
+  rehearsal – the first and the last line time of the newest
+  `run/logs/run_linux-*.log` that ran `checks_run`.
+
 **Runner runs.** Results lie in
 `~/.cache/workflow-runner/<name of the repository root>-*/<slug>-<stamp>-<pid>/result.json`
 (`XDG_CACHE_HOME` replaces `~/.cache`). Take the runs whose stamp falls into the
@@ -76,6 +84,7 @@ headings below are an example.
 ### Цифры
 - коммиты: N, без кода: N (N%) – было N%
 - карточки: открыто N, закрыто N, открыты дольше 30 дней: N
+- проверки: тестов N (N с), `run/checks/` N (репетиция N мин) – было N, N
 - прогоны Runner: N, finished N, check-failed N, другие N; стоимость $N
 - правки лидера после прогона: N
 
