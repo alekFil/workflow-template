@@ -15,6 +15,9 @@
 #                           wait until the branch is MERGED or CLOSED
 #   workflow.sh finish-merge <branch> <target>
 #                           after the merge: update <target>, delete the local branch
+#   workflow.sh update [--yes]
+#                           update the workflow files from the template: runs
+#                           install.sh of main (WT_REF, WT_SOURCE as for install.sh)
 #
 # Settings come from .claude/workflow.conf (shell syntax) at the repository root.
 # Generated files are never edited by hand: on a merge conflict, rerun the command.
@@ -358,6 +361,25 @@ finish_merge() {
     echo "$target updated to $(git -C "$CODE_DIR" rev-parse --short "$target"), local branch $branch deleted."
 }
 
+update() {
+    # install.sh of the template updates a project with the install manifest. It runs
+    # from a file, not from a pipe: its questions read the terminal or stdin.
+    if [ -n "${WT_SOURCE:-}" ]; then
+        bash "$WT_SOURCE/scripts/install.sh" "$@"
+        return
+    fi
+    local ref="${WT_REF:-main}" installer rc=0
+    installer=$(mktemp "${TMPDIR:-/tmp}/wt-install-XXXXXX")
+    if ! curl -fsSL "https://raw.githubusercontent.com/alekFil/workflow-template/$ref/scripts/install.sh" -o "$installer"; then
+        rm -f "$installer"
+        echo "Failed to download install.sh ($ref)."
+        return 1
+    fi
+    WT_REF="$ref" bash "$installer" "$@" || rc=$?
+    rm -f "$installer"
+    return "$rc"
+}
+
 need_branches() {
     if [ $# -ne 3 ]; then
         echo "Usage: workflow.sh $1 <branch> <target>"
@@ -379,8 +401,9 @@ case "${1:-}" in
     roadmap) roadmap ;;
     done) done_tasks ;;
     bootstrap) bootstrap ;;
+    update) shift; update "$@" ;;
     *)
-        sed -n '2,20p' "$SCRIPT" | sed 's/^# \{0,1\}//'
+        sed -n '2,23p' "$SCRIPT" | sed 's/^# \{0,1\}//'
         exit 1
         ;;
 esac
