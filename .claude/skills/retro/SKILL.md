@@ -1,132 +1,115 @@
 ---
 name: retro
-description: "Retrospective: analyze decisions, tasks and git history, write the result to .context/history/retros/ and propose actions. Use when the owner types /retro."
+description: "Retrospective: count the period by metrics – commits, cards, actions of the last retro, runner runs – on one screen, write a short file to .context/history/retros/ and turn actions into task cards. Use when the owner types /retro."
 ---
 
 # Retrospective
 
-## What it does
+A report by metrics on one screen: numbers, the change since the last retrospective,
+2–3 conclusions, actions as task cards. Numbers, not an essay: a retrospective is
+worth what it counts.
 
-Analyzes project history: decisions, completed work, git commits.
-Produces a structured retrospective discussion and proposes concrete actions.
-
-Hybrid mode: CC builds the analysis, presents a draft, incorporates user corrections,
-then writes the result and proposes new task cards and ADR candidates.
-
----
+Settings – `.claude/workflow.conf`; cards – `.claude/rules/artifacts.md`.
 
 ## Algorithm
 
-### 1. Gather inputs
+### 1. Period
 
-Read:
+The period starts at the date of the last file in `.context/history/retros/` and ends
+today. Without a previous retrospective – the last 90 days; say so in one line.
 
-- `<DECISIONS_DIR>/README.md` and the ADR files it lists (`.claude/workflow.conf`) –
-  decisions and rationale
-- `.context/status.md` – current implementation snapshot
-- `.context/history/retros/*.md` – previous retrospectives (for continuity across
-  sessions)
-- `.claude/scripts/workflow.sh tasks --all` – open and rejected task cards
-- `.claude/scripts/workflow.sh done` – closed tasks
-- `git log --oneline -50` – recent commit history
+### 2. Count
 
-### 2. Analyze across four dimensions
+Every number comes from a command, not from memory. Where there is no data, write one
+line `нет данных: <why>` and go on.
 
-**What went well:**
+**Actions of the last retrospective.** Take the section «Действия» of the last file.
+For each action: the card it links, and its state – closed
+(`.claude/scripts/workflow.sh done`), open (`workflow.sh tasks`), rejected, or no
+card.
 
-- Decisions that held up (not revised or superseded)
-- Tasks completed without blockers
-- Patterns that reduced friction
+**Commits.** `git log --since=<start> --no-merges` in the code repository
+(`CODE_DIR`):
 
-**What was difficult:**
+- all commits;
+- commits without code: every changed file is a workflow file – `.context/`,
+  `<DECISIONS_DIR>`, `<PRODUCT_FILE>`, `CLAUDE.md`, `WORKFLOW.md`. Give the share in
+  percent.
 
-- Blocked or stalled tasks
-- Decisions that were revisited or reversed
-- Recurring uncertainty types
+**Cards.**
 
-**Patterns and observations:**
+- opened in the period: card files added after the start
+  (`git log --diff-filter=A --since=<start> -- <TASKS_DIR>`);
+- closed in the period: lines of `workflow.sh done` after the start;
+- open longer than 30 days: open cards by their `created` field.
 
-- Themes across ADRs (what kinds of decisions keep coming up?)
-- Ratio of planned vs unplanned work
-- Scope drift signals
+**Runner runs.** Results lie in
+`~/.cache/workflow-runner/<name of the repository root>-*/<slug>-<stamp>-<pid>/result.json`
+(`XDG_CACHE_HOME` replaces `~/.cache`). Take the runs whose stamp falls into the
+period.
 
-**Proposed actions:**
+- runs by `status`: `finished`, `check-failed`, `timeout`, `limit`, `error`,
+  `stopped`;
+- for each run that is not `finished`: the task and the `reason`; for `check-failed`
+  the failed lines of `check-task-after.log` next to `result.json`;
+- the sum of `cost_usd`;
+- fixes of the lead: commits of the task in the integration branch (`Task: <slug>`,
+  `Closes-Task: <slug>`) whose subject is not in the `commits` of a `finished` run,
+  and every task closed after a run that was not `finished`.
 
-- New task cards
-- ADR candidates – the owner records them with `/record`
+### 3. Compare
 
-### 3. Present draft
+Put each number next to the same number of the last retrospective, when it has one.
 
-Write the draft, the file and the prompts in the communication language from
-`CLAUDE.md`. The Russian headings and prompts below are an example.
+### 4. Present the report
 
-Output the structured analysis:
-
-```text
-## Ретроспектива – черновик
-
-### Что шло хорошо
-- ...
-
-### Что было трудно
-- ...
-
-### Паттерны и наблюдения
-- ...
-
-### Предлагаемые действия
-- задача: ...
-- кандидат в ADR: ...
-```
-
-Then ask:
-
-> Что добавить или изменить?
-
-### 4. Incorporate feedback
-
-Apply user corrections to the draft. If the user confirms without changes – proceed.
-
-### 5. Write retrospective file
-
-Create `.context/history/retros/YYYY-MM-DD.md` (use today's date):
-
-```markdown
-# Ретроспектива YYYY-MM-DD
-
-## Что шло хорошо
-
-## Что было трудно
-
-## Паттерны и наблюдения
-
-## Действия
-```
-
-Report: "Записано в `.context/history/retros/YYYY-MM-DD.md`"
-
-### 6. Propose task cards
-
-For each proposed action item – ask for confirmation separately, then create the
-card as `.claude/skills/task/SKILL.md` describes:
+One screen, in the communication language (`CLAUDE.md` → Language), by
+`.claude/rules/technical-text-style.md` when the language is Russian. The Russian
+headings below are an example.
 
 ```text
-Новая задача:
-- {action item}
-Добавить? (да / пропустить)
+## Ретроспектива YYYY-MM-DD – период с YYYY-MM-DD
+
+### Действия прошлой ретроспективы
+- <действие> – <карточка>: закрыта | открыта | отклонена | нет карточки
+
+### Цифры
+- коммиты: N, без кода: N (N%) – было N%
+- карточки: открыто N, закрыто N, открыты дольше 30 дней: N
+- прогоны Runner: N, finished N, check-failed N, другие N; стоимость $N
+- правки лидера после прогона: N
+
+### Выводы
+- 2–3 вывода, каждый опирается на цифру выше
+
+### Действия
+- карточка `<slug>`: <что и зачем>
+- кандидат в ADR: <решение>
 ```
 
-### 7. List ADR candidates
+An action not done since the last retrospective comes first. If it was carried twice
+already, the conclusion says so and proposes to do it now or to reject its card.
 
-If the retrospective surfaced learnings that may merit architectural decisions,
-list them in the final reply with a short rationale. Do not write ADRs: the owner
-records them with `/record` (`.claude/rules/adr-discipline.md`).
+Then ask one question: what to change, and whether to add the listed cards.
 
----
+### 5. Write
+
+After the owner's answer:
+
+- write `.context/history/retros/YYYY-MM-DD.md` – the report of step 4 with the
+  owner's corrections, the cards named by slug;
+- create the confirmed cards as `.claude/skills/task/SKILL.md` describes. One answer
+  of the owner confirms the whole list.
+
+Report: «Записано в `.context/history/retros/YYYY-MM-DD.md`, карточки: `<slugs>`».
+
+ADR candidates stay in the report: only the owner records ADRs with `/record`
+(`.claude/rules/adr-discipline.md`).
 
 ## Constraints
 
-- Do not modify any files without explicit user confirmation
-- Retrospective file name format: `.context/history/retros/YYYY-MM-DD.md` (no
-  `retro-` prefix – the directory conveys the type)
-- Each task card – confirmed individually, not in bulk
+- No files change before the owner's answer.
+- File name: `.context/history/retros/YYYY-MM-DD.md`, no `retro-` prefix.
+- No sections «what went well» or «patterns»: a conclusion without a number is not
+  part of the report.
+- Do not commit (`.claude/rules/skill-boundaries.md`).

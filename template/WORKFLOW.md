@@ -62,7 +62,7 @@ run only when you type them; the rest Claude may also start on a matching reques
 | `/report` |  | Write `.context/status.md` (not committed) |
 | `/sync` |  | Compare code with documentation, suggest edits |
 | `/summary` | `[note]` | After a task or release: report, sync, commit, close – without stops |
-| `/retro` |  | Analyze history → write a retro → propose task cards and ADR candidates |
+| `/retro` |  | Metrics of the period on one screen: commits without code, cards, actions of the last retro, runner runs → task cards |
 | `/organize` |  | Discuss and edit the workflow itself: `CLAUDE.md`, `.claude/rules/project-workflow.md` |
 | `/writing-style` |  | Russian prose style – only when you ask for it |
 

@@ -102,7 +102,7 @@ context; the code is cloned into `code/` and never receives workflow files.
 | `/report` | Write `status.md` |
 | `/sync` | Compare code with documentation, suggest updates |
 | `/summary` | After a task or release: report, sync, commit, close – no stops |
-| `/retro` | Retrospective – history analysis → written retro → proposed actions |
+| `/retro` | Retrospective by metrics: commits without code, cards, runner runs → task cards |
 | `/organize` | Discuss and edit the workflow itself |
 
 ---
