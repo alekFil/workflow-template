@@ -217,6 +217,13 @@ Edit:
 - `/check-plan`: `.claude/settings.json` проекта не перезаписывается.
 - `/check-plan`: откат прерванного `--take-over` и копия удаленных путей для
   скрытого workflow.
+- `/code-review`: `--yes` не делает `git init` внутри другого репозитория и создает
+  ветку `main` независимо от `init.defaultBranch`.
+- `/code-review`: интерактивный `--take-over` спрашивает профиль, ветки, слияние и
+  адреса devmeta до подготовки шаблона; `plan_conf_additions` не спрашивает их
+  повторно.
+- Последняя строка установки `[ -z "$REMOTE_URL" ] && echo` давала код выхода 1 при
+  заданном remote; заменена на `if`.
 
 ## ADR candidates
 

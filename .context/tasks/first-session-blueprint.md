@@ -1,6 +1,6 @@
 ---
 title: "Первая сессия заполняет и blueprint"
-status: next
+status: rejected
 priority: 8
 created: 2026-11-27
 ---
@@ -14,3 +14,7 @@ placeholders». В прогоне на `humanize` агент заполнил т
 
 Нужно: подсказка установщика и раздел «Initial setup» в `template/WORKFLOW.md`
 называют оба файла. Для devmeta-профилей blueprint описывает код в `code/`.
+
+## Reason
+
+Объединена с `agent-install`.
