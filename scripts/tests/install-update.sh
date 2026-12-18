@@ -166,6 +166,13 @@ grep -q ' .claude/rules/taken.md$' "$M" && fail "the project file went into the 
 grep -q "New template line." "$REPO_DIR/.claude/workflow-template/CLAUDE.md.installed" \
     || fail "the installed CLAUDE.md copy is not updated"
 
+# A second update right on the update branch: nothing to do, and the existing
+# branch of the first run is not an error.
+CASE=update-again-on-branch
+update_from "$NEW" ok --yes </dev/null
+expect_log "Nothing to update"
+[ "$(head_branch)" = "$UPDATE_BRANCH" ] || fail "the branch changed"
+
 # A second update of the same version: the answers were taken, nothing to do.
 CASE=update-again
 git_in checkout -q main && git_in merge -q --ff-only "$UPDATE_BRANCH" && git_in branch -q -D "$UPDATE_BRANCH"

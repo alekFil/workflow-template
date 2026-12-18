@@ -262,10 +262,6 @@ update_workflow() {
     elif [ "$PROFILE" = "project" ]; then
         # Devmeta context repositories keep a single branch: commit there.
         branch="feature/workflow-update-$(date +%Y-%m-%d)"
-        if git show-ref --verify --quiet "refs/heads/$branch"; then
-            echo -e "${RED}Error:${NC} branch $branch already exists. Merge or delete it, then run the update again."
-            exit 1
-        fi
     fi
 
     fetch_template
@@ -382,6 +378,13 @@ update_workflow() {
         echo -e "${GREEN}Nothing to update.${NC} The workflow matches the template."
         [ ${#kept[@]} -gt 0 ] && { echo "Your changed template files (kept):"; printf '  %s\n' "${kept[@]}"; }
         return 0
+    fi
+
+    # Checked only now: a repeated run with nothing to update must not fail on the
+    # branch of the previous run.
+    if [ -n "$branch" ] && git show-ref --verify --quiet "refs/heads/$branch"; then
+        echo -e "${RED}Error:${NC} branch $branch already exists. Merge or delete it, then run the update again."
+        exit 1
     fi
 
     # Apply. The manifest goes last: an interrupted update leaves the old one.
