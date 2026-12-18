@@ -1,3 +1,6 @@
+> **AI agent installing this template:** read only [INSTALL.md](INSTALL.md)
+> (raw: <https://raw.githubusercontent.com/alekFil/workflow-template/main/INSTALL.md>).
+
 # workflow-template
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -43,7 +46,7 @@ claude
 First command inside CC:
 
 ```text
-Read CLAUDE.md and help me fill in the remaining placeholders.
+Fill in the placeholders of CLAUDE.md and .context/blueprint.md from the code of the project.
 ```
 
 Full details, other versions (`WT_REF`) and local installs – in
@@ -185,3 +188,5 @@ Contributions welcome. See [CONTRIBUTION.md](CONTRIBUTION.md) for how the two la
 ## License
 
 MIT – see [LICENSE](LICENSE).
+
+<!-- markdownlint-disable-file MD041 -->

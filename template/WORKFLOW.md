@@ -6,8 +6,11 @@ settings – `.claude/workflow.conf`.
 
 ## Initial setup
 
-After deploying the template, fill in the placeholders before the first session.
-Ask Claude: "Read CLAUDE.md and help me fill in the remaining placeholders".
+After deploying the template, fill in the placeholders of `CLAUDE.md` and
+`.context/blueprint.md` before the first session. Ask Claude: "Fill in the
+placeholders of CLAUDE.md and .context/blueprint.md from the code of the project".
+Claude takes the stack, the commands, the components and the main flow from the code;
+in the `own-oss` and `contribution` profiles – from the code in `code/`.
 
 | Placeholder | File | Purpose | Example |
 | --- | --- | --- | --- |

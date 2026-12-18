@@ -34,6 +34,46 @@ The script asks for the profile, the project name, the remote URL, the languages
 the branch model and the merge mode, downloads the template and optionally creates
 an initial commit.
 
+An AI agent installs the template by [INSTALL.md](INSTALL.md): give it the link to
+this repository.
+
+### Install without questions
+
+`install.sh --yes` takes the answers from environment variables; a missing variable
+takes the default. Without `.git`, `--yes` runs `git init` itself with the branch
+`main`; inside another repository it stops instead. A wrong value
+stops the installer before any change, and the error names the variable.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/alekFil/workflow-template/main/scripts/install.sh \
+  | WT_NAME=my-project WT_MERGE_MODE=pr bash -s -- --yes
+```
+
+| Variable | Question | Default |
+| --- | --- | --- |
+| `WT_PROFILE` | profile: `project`, `own-oss`, `contribution` | `project` |
+| `WT_NAME` | project name | directory name |
+| `WT_REMOTE` | URL of `origin` | no remote |
+| `WT_CODE_REPO` | devmeta: clone URL of the code repository or fork | empty |
+| `WT_UPSTREAM_REPO` | `contribution`: the original repository | required |
+| `WT_UPSTREAM_BRANCH` | `contribution`: its default branch | `main` |
+| `WT_COMM_LANG`, `WT_CONTEXT_LANG`, `WT_CODE_LANG` | languages | `English` |
+| `WT_HIDE_FILES` | hide the workflow files (`y`/`n`, `project` only) | `n` |
+| `WT_HIDE_COMMITS` | hide the assistant from commits (`y`/`n`) | `n` |
+| `WT_COMMIT` | initial commit (`y`/`n`) | `n` |
+| `WT_BRANCH_MODEL` | `trunk` or `dev` | `trunk` |
+| `WT_MERGE_MODE` | `local` or `pr` | `local` |
+
+The `contribution` profile always uses `trunk` and `pr`.
+
+### Install into an existing project
+
+The installer keeps the files the project already has: `CLAUDE.md`,
+`.claude/settings.json` and the files in `.context/` and `docs/`; it adds only the
+missing ones. The template `CLAUDE.md` with your values goes to
+`.claude/workflow-template/CLAUDE.md.installed`: carry what you need into your
+`CLAUDE.md`. `WORKFLOW.md` and the template files in `.claude/` are written over.
+
 ### Install another version
 
 By default the template comes from `main`. `WT_REF` selects another branch or tag,
@@ -85,7 +125,33 @@ Review the branch and merge it as any task branch. Devmeta profiles commit to th
 current branch. If nothing changed, the update creates no branch and no commit.
 
 A project installed without the manifest, by an older installer or by hand, is not
-updated: the installer stops and changes nothing.
+updated: the installer stops, changes nothing and names `--take-over`.
+
+### Take over an older workflow
+
+`--take-over` brings a project with an older workflow without the manifest
+(`.claude/workflow.conf`, `.claude/skills/meta/` or `.claude/index.md`) to the
+template:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/alekFil/workflow-template/main/scripts/install.sh \
+  | bash -s -- --take-over --yes .claude/commands .claude/skills/meta
+```
+
+- Every template file the project already has is replaced by the template version.
+- The paths of the arguments are deleted. A path outside the project, a missing path
+  or a path that holds `.claude/workflow.conf` stops the installer before any change.
+- Files that are neither template files nor arguments stay as project files.
+- `CLAUDE.md` and the files in `.context/` and `docs/` stay; missing ones are added.
+- The values of `.claude/workflow.conf` stay. A key it lacks comes from the `WT_*`
+  variable, else the default; without `--yes` the installer asks for it, for the
+  project name and for the languages.
+- Git as for the update: a clean tree, the branch
+  `feature/workflow-update-<YYYY-MM-DD>`, one commit. Workflow files hidden from
+  git get no commit; the deleted paths are copied to
+  `.claude/workflow-template/taken-over/`.
+- After the take-over the project has the manifest and gets the usual update. A
+  project with the manifest refuses `--take-over`.
 
 ---
 
@@ -110,8 +176,11 @@ and the script lists them. Without the manifest it removes the whole `.claude/`.
 After setup:
 
 ```text
-Read CLAUDE.md and help me fill in the remaining placeholders.
+Fill in the placeholders of CLAUDE.md and .context/blueprint.md from the code of the project.
 ```
+
+In the `own-oss` and `contribution` profiles the blueprint describes the code in
+`code/`.
 
 ---
 
