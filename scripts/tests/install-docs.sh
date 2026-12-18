@@ -1,5 +1,6 @@
 #!/bin/bash
-# Checks that install.sh adds missing files to docs/ and keeps the owner's files.
+# Checks that install.sh adds missing files to docs/ and .context/ and keeps the
+# owner's files there and the owner's CLAUDE.md.
 # Usage: bash scripts/tests/install-docs.sh [path to install.sh]
 set -euo pipefail
 
@@ -100,6 +101,20 @@ new_repo linked-claude
 echo "shared" > "$TMP/shared.txt"
 ln -s ../shared.txt "$REPO_DIR/CLAUDE.md"
 install y "${ANSWERS[@]}"
+[ -L "$REPO_DIR/CLAUDE.md" ] || fail "the CLAUDE.md link was replaced"
+expect_file CLAUDE.md "shared"
+grep -q '^# demo ' "$REPO_DIR/.claude/workflow-template/CLAUDE.md.installed" \
+    || fail "placeholders in the installed CLAUDE.md copy are not filled"
+grep -q 'CLAUDE.md is kept' "$TMP/$CASE.log" || fail "the installer did not report the kept CLAUDE.md"
+
+new_repo existing-context
+mkdir -p "$REPO_DIR/.context/tasks"
+echo "owner blueprint" > "$REPO_DIR/.context/blueprint.md"
+echo "owner task" > "$REPO_DIR/.context/tasks/my-task.md"
+install y "${ANSWERS[@]}"
+expect_file .context/blueprint.md "owner blueprint"
+expect_file .context/tasks/my-task.md "owner task"
+[ -f "$REPO_DIR/.context/discussions/.gitkeep" ] || fail "missing .context/ files are not added"
 grep -q '^# demo ' "$REPO_DIR/CLAUDE.md" || fail "placeholders in CLAUDE.md are not filled"
 
 new_repo own-oss-empty
