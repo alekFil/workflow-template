@@ -1,16 +1,15 @@
 ---
-title: "Проверить install.sh и uninstall.sh end-to-end"
+title: "Проверить установку через curl из SETUP.md"
 status: next
 priority: 2
 created: 2026-11-26
 ---
 
-# Проверить install.sh и uninstall.sh end-to-end
+# Проверить установку через curl из SETUP.md
 
-Пройти установку в пустом репо для каждого профиля и режима ветвления, затем удаление.
-Проверить:
+Тесты `scripts/tests/install-docs.sh` и `scripts/tests/install-update.sh` проверяют
+установку для трех профилей, обновление и удаление из локального клона. Не проверены
+команды `SETUP.md`, которые скачивают `install.sh` и `uninstall.sh` через curl из
+`main`.
 
-- `template/.gitignore` дописывается к существующему, а не заменяет его;
-- curl-команды из `SETUP.md` для install и uninstall работают с `main` и `dev`;
-- `uninstall.sh` убирает `.claude/workflow.conf` и `.claude/scripts/` и сохраняет
-  `docs/` (`installer-docs-data-loss`, 2026-12-16).
+Нужно: проверить эти команды в пустом репозитории. Расхождения исправить.
