@@ -30,7 +30,7 @@
   `MERGE_MODE=pr`, `LEAD=auto`, `RUNNER_ISOLATION=none`: задачи этого репозитория
   меняют сам Runner, и агенту нужен Docker.
 - `.claude/rules/` – правила workflow и текста; плюс `no-placeholder-leaks.md`.
-- `.claude/skills/<name>/SKILL.md` – 18 скиллов, копии шаблонных; `organize` свой,
+- `.claude/skills/<name>/SKILL.md` – 20 скиллов, копии шаблонных; `organize` свой,
   `lead` отличается путем к `WORKFLOW.md`.
 - `.claude/scripts/workflow.sh`, `runner.py`, `.claude/runner/Dockerfile` – копии
   шаблонных файлов.
@@ -53,8 +53,10 @@
   **/*.md`), `technical-text-style`, пример `no-dead-code`.
 - `.claude/skills/`: `architect`, `check-plan`, `next`, `task`, `record`, `dev`, `go`,
   `lead`, `polish` (с `rules-format.md`), `commit`, `close`, `report`, `sync`,
-  `summary`, `retro`, `roadmap`, `organize`, `writing-style`. У скиллов, меняющих git
-  или решения, и у переключателей режимов – `disable-model-invocation: true`.
+  `summary`, `retro`, `roadmap`, `organize`, `writing-style`, `run-script` (с
+  каркасом `skeleton/` для `run/` и `.claude/stand.md` проекта), `rehearsal`. У
+  скиллов, меняющих git или решения, и у переключателей режимов –
+  `disable-model-invocation: true`.
   Исключение – `lead`: Claude запускает его сам только при `LEAD=auto`, git он
   меняет только после «да» владельца.
 - `.claude/scripts/workflow.sh` – `tasks`, `roadmap`, `done`, `adr-index`, `bootstrap`;

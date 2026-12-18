@@ -24,6 +24,12 @@ In this mode:
 - Stay within the plan scope – do not expand independently
 - If uncertainty arises – stop and ask
 - Write tests for new code
+- New or changed behaviour that shows only on a running application also gets a file
+  in `run/checks/` in the same branch: every later rehearsal runs it
+  (`run/checks/README.md`, `/rehearsal`)
+- A step that must run on another machine (a dev stand, a production host, the
+  owner's Windows workstation) goes into `run/run_<os>.sh` by `/run-script`; the owner
+  runs it
 - Follow the code repository's own rules: its `CLAUDE.md`, `CONTRIBUTING` and
   linters win over this workflow when they disagree
 - **After completion, report only** – what was done and what remains. Do NOT propose
