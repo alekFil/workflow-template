@@ -12,5 +12,5 @@ created: 2026-11-26
 
 - `template/.gitignore` дописывается к существующему, а не заменяет его;
 - curl-команды из `SETUP.md` для install и uninstall работают с `main` и `dev`;
-- `uninstall.sh` убирает новые файлы: `docs/product.md`, `docs/decisions/`,
-  `.claude/workflow.conf`, `.claude/scripts/`.
+- `uninstall.sh` убирает `.claude/workflow.conf` и `.claude/scripts/` и сохраняет
+  `docs/` (`installer-docs-data-loss`, 2026-12-16).
