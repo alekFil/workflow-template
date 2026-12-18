@@ -23,7 +23,9 @@ belongs to one class:
 - `<TASKS_DIR>/<slug>.md` – task cards.
 - `<TASKS_DIR>/<slug>.accept.sh` – optional acceptance script of one task for the
   runner, not in git: the agent that does the task must not see it. Exit code 0 means
-  accepted. The runner deletes it after a successful run.
+  accepted. After a successful run the runner keeps its copy next to the run log and
+  deletes it here; `/lead` turns its checks into permanent tests of the project or
+  files of `run/checks/`.
 - `.context/blueprint.md` – how the system is built: components, flows, data,
   infrastructure. No purpose, no ADR table, no list of implemented features.
 - `.context/discussions/` – team discussions between people.
