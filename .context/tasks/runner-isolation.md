@@ -5,6 +5,8 @@ priority: 2
 created: 2026-12-17
 milestone: factory-project
 depends: runner-docker
+waits: "проверка подхода фабрики на реальных проектах"
+blocks: work
 ---
 
 # Runner: изоляция агента без Docker
