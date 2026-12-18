@@ -1,0 +1,263 @@
+#!/bin/bash
+# Checks the install manifest, the update mode of install.sh, uninstall.sh with the
+# manifest and workflow.sh update.
+# Usage: bash scripts/tests/install-update.sh
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+INSTALLER="$ROOT/scripts/install.sh"
+UNINSTALLER="$ROOT/scripts/uninstall.sh"
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/wt-install-update-XXXXXX")
+trap 'rm -rf "$TMP"' EXIT
+
+export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com
+export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
+TODAY=$(date +%Y-%m-%d)
+UPDATE_BRANCH="feature/workflow-update-$TODAY"
+
+FAILED=0
+fail() { echo "FAIL: $CASE: $1" >&2; FAILED=1; }
+
+new_repo() {
+    CASE="$1"
+    REPO_DIR="$TMP/$1"
+    git init -q -b main "$REPO_DIR"
+}
+
+# run_in_repo <expected exit: ok|fail> <command>...: stdin goes to the command, without
+# a terminal (setsid), so the scripts read answers from stdin. Output – $LOG.
+run_in_repo() {
+    local expect="$1" rc=0
+    shift
+    LOG="$TMP/$CASE.$RANDOM.log"
+    (
+        cd "$REPO_DIR" || exit 1
+        # A pipe: the scripts reopen /dev/stdin, and a reopened file starts over.
+        cat | perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die $!' "$@"
+    ) > "$LOG" 2>&1 || rc=$?
+    if [ "$expect" = ok ] && [ "$rc" -ne 0 ]; then
+        cat "$LOG" >&2; fail "command failed: $*"
+    elif [ "$expect" = fail ] && [ "$rc" -eq 0 ]; then
+        cat "$LOG" >&2; fail "command should fail: $*"
+    fi
+    return 0
+}
+
+# install_from <source> <answer>...
+install_from() {
+    local src="$1"
+    shift
+    answers "$@"
+    run_in_repo ok env WT_SOURCE="$src" bash "$INSTALLER" < "$TMP/answers.txt"
+}
+
+# answers <answer>...: one answer per line in $TMP/answers. A file, not a pipe: a
+# pipe would run the helpers in a subshell and lose LOG and FAILED.
+answers() { printf '%s\n' "$@" > "$TMP/answers.txt"; }
+
+# update_from <source> <ok|fail> [args] – answers come from stdin of the caller.
+update_from() {
+    local src="$1" expect="$2"
+    shift 2
+    run_in_repo "$expect" env WT_SOURCE="$src" bash "$INSTALLER" "$@"
+}
+
+expect_log() { grep -qF -- "$1" "$LOG" || { cat "$LOG" >&2; fail "output misses: $1"; }; }
+expect_file() { [ "$(cat "$REPO_DIR/$1" 2>/dev/null)" = "$2" ] || fail "$1: unexpected content"; }
+expect_missing() { [ ! -e "$REPO_DIR/$1" ] || fail "$1 should not exist"; }
+expect_same() { cmp -s "$REPO_DIR/$1" "$2" || fail "$1 differs from $2"; }
+git_in() { git -C "$REPO_DIR" "$@"; }
+head_branch() { git_in branch --show-current; }
+
+# Profile, name, remote, language, hide files, hide commits, commit, branches, merge,
+# confirmation.
+ANSWERS=(project demo "" one n n y trunk local y)
+
+# --- A changed template: the "new version" of the template ---
+NEW="$TMP/src-new"
+mkdir -p "$NEW"
+cp -a "$ROOT/template" "$NEW/template"
+cp -a "$ROOT/scripts" "$NEW/scripts"
+T="$NEW/template"
+echo "new version" >> "$T/.claude/skills/commit/SKILL.md"
+echo "new version" >> "$T/.claude/skills/close/SKILL.md"
+echo "new version" >> "$T/.claude/skills/dev/SKILL.md"
+rm "$T/.claude/rules/no-dead-code.md" "$T/.claude/rules/profiles.md"
+echo "new rule" > "$T/.claude/rules/new-rule.md"
+echo "template version" > "$T/.claude/rules/taken.md"
+echo "New template line." >> "$T/CLAUDE.md"
+printf '\n# A new setting.\n# Second line of its comment.\nNEW_KEY=template-default\n' >> "$T/.claude/workflow.conf"
+echo ".cache/" >> "$T/.gitignore"
+
+# --- Installation writes the manifest and keeps the WORKFLOW.md table ---
+new_repo install
+install_from "$ROOT" "${ANSWERS[@]}"
+M="$REPO_DIR/.claude/workflow-template/manifest"
+[ -f "$M" ] || fail "no manifest"
+grep -qx 'answer PROJECT_NAME demo' "$M" || fail "manifest misses the project name"
+grep -qx 'answer PROFILE project' "$M" || fail "manifest misses the profile"
+grep -q '^file [0-9a-f]* WORKFLOW.md$' "$M" || fail "manifest misses WORKFLOW.md"
+grep -q '^file [0-9a-f]* .claude/scripts/workflow.sh$' "$M" || fail "manifest misses workflow.sh"
+grep -q ' .claude/workflow.conf$' "$M" && fail "workflow.conf belongs to the project"
+grep -q ' CLAUDE.md$' "$M" && fail "CLAUDE.md belongs to the project"
+[ "$(grep -c '{PROJECT_NAME}' "$REPO_DIR/WORKFLOW.md")" -gt 0 ] || fail "WORKFLOW.md table lost its placeholders"
+grep -q '^# demo ' "$REPO_DIR/CLAUDE.md" || fail "CLAUDE.md is not filled"
+[ -z "$(git_in status --porcelain)" ] || fail "the initial commit misses files"
+
+# --- Nothing to update ---
+CASE=nothing
+update_from "$ROOT" ok </dev/null
+expect_log "Nothing to update"
+[ "$(head_branch)" = main ] || fail "a branch was created"
+git_in show-ref --verify --quiet "refs/heads/$UPDATE_BRANCH" && fail "the update branch exists"
+
+# --- Dirty tree: refused ---
+CASE=dirty
+echo "x" > "$REPO_DIR/untracked.txt"
+update_from "$NEW" fail </dev/null
+expect_log "working tree has changes"
+rm "$REPO_DIR/untracked.txt"
+[ "$(head_branch)" = main ] || fail "a branch was created"
+
+# --- Update with --yes ---
+new_repo update
+install_from "$ROOT" "${ANSWERS[@]}"
+# Local changes after the installation.
+echo "my change" >> "$REPO_DIR/.claude/skills/commit/SKILL.md"   # template changed too
+echo "my change" >> "$REPO_DIR/.claude/skills/next/SKILL.md"     # template did not
+echo "my change" >> "$REPO_DIR/.claude/rules/profiles.md"        # template removed it
+echo "project version" > "$REPO_DIR/.claude/rules/taken.md"      # same name as a new file
+echo "project rule" > "$REPO_DIR/.claude/rules/project-workflow.md"
+echo "my line" >> "$REPO_DIR/CLAUDE.md"
+echo "my-ignore/" >> "$REPO_DIR/.gitignore"
+git_in add -A && git_in commit -qm "project changes"
+OLD_CLAUDE=$(cat "$REPO_DIR/CLAUDE.md")
+OLD_CONF_BRANCH=$(grep '^BRANCH_MODEL=' "$REPO_DIR/.claude/workflow.conf")
+
+update_from "$NEW" ok --yes </dev/null
+[ "$(head_branch)" = "$UPDATE_BRANCH" ] || fail "not on $UPDATE_BRANCH"
+[ "$(git_in rev-list --count main.."$UPDATE_BRANCH")" = 1 ] || fail "the update is not one commit"
+[ -z "$(git_in status --porcelain)" ] || fail "the update left uncommitted changes"
+expect_same .claude/skills/close/SKILL.md "$T/.claude/skills/close/SKILL.md"
+grep -q "my change" "$REPO_DIR/.claude/skills/commit/SKILL.md" || fail "--yes replaced a changed file"
+grep -q "new version" "$REPO_DIR/.claude/skills/commit/SKILL.md" && fail "--yes took the new version"
+grep -q "my change" "$REPO_DIR/.claude/skills/next/SKILL.md" || fail "a changed file was replaced"
+expect_missing .claude/rules/no-dead-code.md
+grep -q "my change" "$REPO_DIR/.claude/rules/profiles.md" || fail "a changed removed file was deleted"
+expect_file .claude/rules/new-rule.md "new rule"
+expect_file .claude/rules/taken.md "project version"
+expect_file .claude/rules/project-workflow.md "project rule"
+expect_file CLAUDE.md "$OLD_CLAUDE"
+expect_log "+New template line."
+expect_log ".claude/skills/commit/SKILL.md"
+expect_log "Not added – a project file has the same name:"
+grep -qx "$OLD_CONF_BRANCH" "$REPO_DIR/.claude/workflow.conf" || fail "a project setting changed"
+grep -qx 'NEW_KEY=template-default' "$REPO_DIR/.claude/workflow.conf" || fail "the new key is missing"
+grep -qx '# Second line of its comment.' "$REPO_DIR/.claude/workflow.conf" || fail "the comment of the new key is missing"
+[ "$(grep -c '^# workflow-template:start$' "$REPO_DIR/.gitignore")" = 1 ] || fail ".gitignore has more than one block"
+sed -n '/^# workflow-template:start$/,/^# workflow-template:end$/p' "$REPO_DIR/.gitignore" | grep -qx '.cache/' \
+    || fail "the new .gitignore line is not in the block"
+grep -qx 'my-ignore/' "$REPO_DIR/.gitignore" || fail "a project .gitignore line was lost"
+M="$REPO_DIR/.claude/workflow-template/manifest"
+grep -q ' .claude/rules/new-rule.md$' "$M" || fail "the new file is not in the manifest"
+grep -q ' .claude/rules/no-dead-code.md$' "$M" && fail "the deleted file is still in the manifest"
+grep -q ' .claude/rules/profiles.md$' "$M" && fail "the kept removed file is still in the manifest"
+grep -q ' .claude/rules/taken.md$' "$M" && fail "the project file went into the manifest"
+grep -q "New template line." "$REPO_DIR/.claude/workflow-template/CLAUDE.md.installed" \
+    || fail "the installed CLAUDE.md copy is not updated"
+
+# A second update of the same version: the answers were taken, nothing to do.
+CASE=update-again
+git_in checkout -q main && git_in merge -q --ff-only "$UPDATE_BRANCH" && git_in branch -q -D "$UPDATE_BRANCH"
+update_from "$NEW" ok </dev/null
+expect_log "Nothing to update"
+
+# --- Branch name taken: refused ---
+new_repo branch-taken
+install_from "$ROOT" "${ANSWERS[@]}"
+git_in branch "$UPDATE_BRANCH"
+update_from "$NEW" fail --yes </dev/null
+expect_log "already exists"
+[ "$(head_branch)" = main ] || fail "the branch changed"
+[ -z "$(git_in status --porcelain)" ] || fail "files changed"
+
+# --- Answers without --yes: take the new version, delete a removed file ---
+new_repo questions
+install_from "$ROOT" "${ANSWERS[@]}"
+echo "my change" >> "$REPO_DIR/.claude/skills/commit/SKILL.md"
+echo "my change" >> "$REPO_DIR/.claude/skills/dev/SKILL.md"
+echo "my change" >> "$REPO_DIR/.claude/rules/profiles.md"
+git_in add -A && git_in commit -qm "project changes"
+# Questions in path order: rules/profiles.md – delete, skills/commit – take,
+# skills/dev – keep (empty answer); then the new key.
+answers d t "" "my-value"
+update_from "$NEW" ok < "$TMP/answers.txt"
+expect_same .claude/skills/commit/SKILL.md "$T/.claude/skills/commit/SKILL.md"
+grep -q "my change" "$REPO_DIR/.claude/skills/dev/SKILL.md" || fail "the empty answer did not keep the file"
+expect_missing .claude/rules/profiles.md
+grep -qxF "NEW_KEY='my-value'" "$REPO_DIR/.claude/workflow.conf" || fail "the answer for the new key is lost"
+
+# --- No manifest: refused ---
+new_repo no-manifest
+mkdir -p "$REPO_DIR/.claude"
+echo "PROFILE=project" > "$REPO_DIR/.claude/workflow.conf"
+update_from "$ROOT" fail </dev/null
+expect_log "without the install manifest"
+expect_file .claude/workflow.conf "PROFILE=project"
+expect_missing CLAUDE.md
+
+# --- own-oss: one commit on the current branch, no task branch ---
+new_repo own-oss
+# Profile, name, remote, code repository, language, hide commits, commit, branches,
+# merge, confirmation.
+install_from "$ROOT" own-oss demo "" "" one n y trunk local y
+BEFORE=$(git_in rev-parse HEAD)
+update_from "$NEW" ok --yes </dev/null
+[ "$(head_branch)" = main ] || fail "own-oss got a task branch"
+[ "$(git_in rev-list --count "$BEFORE"..HEAD)" = 1 ] || fail "own-oss update is not one commit"
+grep -qx 'code/' "$REPO_DIR/.gitignore" || fail "code/ left .gitignore"
+
+# --- Hidden workflow files: no branch, no commit ---
+new_repo hidden
+git_in commit -q --allow-empty -m init
+# Hide files: yes.
+install_from "$ROOT" project demo "" one y n n trunk local y
+git_in add -A && git_in commit -qm "gitignore"
+update_from "$NEW" ok --yes </dev/null
+[ "$(head_branch)" = main ] || fail "hidden: a branch was created"
+[ "$(git_in rev-list --count HEAD)" = 2 ] || fail "hidden: a commit was created"
+expect_file .claude/rules/new-rule.md "new rule"
+expect_log "nothing is committed"
+
+# --- workflow.sh update runs install.sh of WT_SOURCE ---
+new_repo workflow-sh
+install_from "$ROOT" "${ANSWERS[@]}"
+run_in_repo ok env WT_SOURCE="$NEW" bash .claude/scripts/workflow.sh update --yes </dev/null
+[ "$(head_branch)" = "$UPDATE_BRANCH" ] || fail "workflow.sh update did not update"
+
+# --- uninstall.sh with the manifest, answer from stdin ---
+new_repo uninstall
+# Hide commits: yes – the installer writes .claude/settings.json.
+install_from "$ROOT" project demo "" one n y y trunk local y
+grep -q '^installer [0-9a-f]* .claude/settings.json$' "$REPO_DIR/.claude/workflow-template/manifest" \
+    || fail "the manifest misses the installer file"
+echo "project rule" > "$REPO_DIR/.claude/rules/project-workflow.md"
+echo '{}' > "$REPO_DIR/.claude/settings.local.json"
+answers y
+run_in_repo ok bash "$UNINSTALLER" < "$TMP/answers.txt"
+expect_missing CLAUDE.md
+expect_missing WORKFLOW.md
+expect_missing .context
+expect_missing .claude/workflow.conf
+expect_missing .claude/workflow-template
+expect_missing .claude/skills
+expect_missing .claude/scripts
+expect_missing .claude/settings.json
+expect_missing .claude/rules/artifacts.md
+expect_file .claude/rules/project-workflow.md "project rule"
+expect_file .claude/settings.local.json "{}"
+expect_log ".claude/rules/project-workflow.md"
+grep -q 'workflow-template' "$REPO_DIR/.gitignore" && fail "the .gitignore block is left"
+
+[ "$FAILED" -eq 0 ] || exit 1
+echo "OK: install-update"

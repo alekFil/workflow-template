@@ -17,14 +17,41 @@ if [ ! -d ".git" ]; then
     exit 1
 fi
 
-# Determine which assistant files exist
+# Use /dev/tty for the answer when running via curl | bash; fall back to stdin in
+# non-TTY environments (CI, Docker, testing).
+if ( </dev/tty ) 2>/dev/null; then
+    TTY=/dev/tty
+else
+    TTY=/dev/stdin
+fi
+
+# With the install manifest only the files the template installed leave .claude/;
+# the project's own files there stay. Without it (an older installation) the whole
+# .claude/ goes, as before.
+MANIFEST=".claude/workflow-template/manifest"
 TO_DELETE=()
-[ -d ".claude" ]     && TO_DELETE+=(".claude/")
+TEMPLATE_FILES=()
+if [ -f "$MANIFEST" ]; then
+    while read -r kind hash path; do
+        case "$kind" in
+            file) ;;
+            # A file the installer created: removed only if nobody changed it.
+            installer) [ -f "$path" ] && [ "$(git hash-object -- "$path")" = "$hash" ] || continue ;;
+            *) continue ;;
+        esac
+        [ "$path" = "WORKFLOW.md" ] && continue
+        { [ -e "$path" ] || [ -L "$path" ]; } && TEMPLATE_FILES+=("$path")
+    done < "$MANIFEST"
+    TO_DELETE+=(".claude/workflow-template/")
+    [ -f ".claude/workflow.conf" ] && TO_DELETE+=(".claude/workflow.conf")
+else
+    [ -d ".claude" ] && TO_DELETE+=(".claude/")
+fi
 [ -d ".context" ]    && TO_DELETE+=(".context/")
 [ -f "CLAUDE.md" ]   && TO_DELETE+=("CLAUDE.md")
 [ -f "WORKFLOW.md" ] && TO_DELETE+=("WORKFLOW.md")
 
-if [ ${#TO_DELETE[@]} -eq 0 ]; then
+if [ ${#TO_DELETE[@]} -eq 0 ] && [ ${#TEMPLATE_FILES[@]} -eq 0 ]; then
     echo "No assistant files found – nothing to remove."
     exit 0
 fi
@@ -37,12 +64,13 @@ echo "Will be removed:"
 for item in "${TO_DELETE[@]}"; do
     echo "  $item"
 done
+[ ${#TEMPLATE_FILES[@]} -gt 0 ] && echo "  ${#TEMPLATE_FILES[@]} template files in .claude/ (from the install manifest)"
 [ -f ".gitignore" ] && echo ""
 [ -f ".gitignore" ] && echo "The # workflow-template block will be removed from .gitignore."
 [ -f ".git/info/exclude" ] && echo "The # workflow-template block will be removed from .git/info/exclude."
 
 echo ""
-read -p "Continue? [y/N]: " CONFIRM </dev/tty
+read -p "Continue? [y/N]: " CONFIRM <"$TTY"
 if [[ "$CONFIRM" != "y" && "$CONFIRM" != "Y" ]]; then
     echo "Cancelled."
     exit 0
@@ -51,9 +79,11 @@ fi
 echo ""
 
 # Remove files and directories
-for item in "${TO_DELETE[@]}"; do
+for item in "${TEMPLATE_FILES[@]}" "${TO_DELETE[@]}"; do
     rm -rf "$item"
 done
+# Directories the removal left empty.
+[ -d ".claude" ] && find .claude -depth -type d -empty -exec rmdir {} \;
 
 # Clean workflow-template block from .gitignore
 if [ -f ".gitignore" ]; then
@@ -66,5 +96,9 @@ if [ -f ".git/info/exclude" ]; then
 fi
 
 echo -e "${GREEN}Done.${NC} Assistant files removed."
+if [ -d ".claude" ]; then
+    echo "Kept in .claude/ – files the template did not install:"
+    find .claude -type f | LC_ALL=C sort | sed 's/^/  /'
+fi
 [ -d "docs" ] && echo "Project documents in docs/ (product.md, decisions/) are kept – remove them manually if needed."
 echo "Changes are not committed – stage and commit manually if needed."
