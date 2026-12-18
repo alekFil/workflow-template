@@ -111,6 +111,8 @@ Stop, describe the problem and options, wait for the owner:
 - failing tests or checks that cannot be fixed within the task. Never disable, skip
   or weaken a test or check to get through;
 - a rebase conflict in `/close`;
+- a step on a dev stand or another machine: `/go` writes the script by `/run-script`
+  and pushes the branch, the owner runs it;
 - an action that is destructive or hard to reverse outside the task branch.
 
 ## Report

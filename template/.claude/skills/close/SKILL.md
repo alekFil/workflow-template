@@ -64,6 +64,10 @@ In `MERGE_MODE=pr` choose the pass:
 Run `git status` in both repositories. If there are uncommitted changes – suggest
 `/commit` first. Stop.
 
+If the project has `run/checks/` and the branch changes runtime behaviour (source
+code, migrations, image versions) without touching `run/checks/`, tell the owner which
+behaviour has no check. It is a reminder, not a stop.
+
 ### 3. Delete the task card
 
 With `CODE_DIR=.` the card is on the task branch. Delete it there. A `hotfix/*`

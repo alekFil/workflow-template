@@ -63,6 +63,8 @@ run only when you type them; the rest Claude may also start on a matching reques
 | `/sync` |  | Compare code with documentation, suggest edits |
 | `/summary` | `[note]` | After a task or release: report, sync, commit, close – without stops |
 | `/retro` |  | Metrics of the period on one screen: commits without code, cards, actions of the last retro, runner runs → task cards |
+| `/run-script` | `[step]` | Write `run/run_<os>.sh` for a step on another machine: preflight, checks with expected values, logs; you run it, Claude reads the log |
+| `/rehearsal` | `[release]` | Rollout rehearsal on the dev stand: production state → base → runbook files → regression → all `run/checks/` → rollback |
 | `/organize` |  | Discuss and edit the workflow itself: `CLAUDE.md`, `.claude/rules/project-workflow.md` |
 | `/writing-style` |  | Russian prose style – only when you ask for it |
 
@@ -279,6 +281,23 @@ RUN update-ca-certificates
 ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 ```
+
+## Dev stand and rollout
+
+Claude does not run the stand or the production host itself. `/run-script` writes
+`run/run_<os>.sh` for the current step; you run it as is and tell Claude the log is
+ready.
+
+- First run: the skill copies its skeleton – `.claude/stand.md` (machines, `.env`,
+  production state, test cases) and `run/` (`run_linux.sh`, `stand/`, `checks/`). Fill
+  in `.claude/stand.md` together with Claude. The template update never touches
+  these files.
+- `run/checks/` – one behaviour per file. A branch that adds behaviour adds a check;
+  `/close` reminds you when it does not. Checks accumulate: every rehearsal runs all
+  of them.
+- Before a release whose runbook changes production, run `/rehearsal`: the stand goes
+  to the production state, the runbook is executed with its own files, the answers
+  are compared with the base, all checks run, the rollback is proven.
 
 ## Typical workday
 

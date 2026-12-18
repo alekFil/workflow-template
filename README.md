@@ -105,6 +105,16 @@ context; the code is cloned into `code/` and never receives workflow files.
 | `/retro` | Retrospective by metrics: commits without code, cards, runner runs → task cards |
 | `/organize` | Discuss and edit the workflow itself |
 
+### When the project has a dev stand and a rollout
+
+For a project you roll out yourself, without a QA team or a deploy pipeline with
+staging. Both commands stay passive until the first `/run-script`.
+
+| Command | Action |
+| --- | --- |
+| `/run-script` | Script for a step on another machine; you run it, Claude reads the log |
+| `/rehearsal` | Rollout rehearsal on the dev stand: production state, runbook, regression, checks, rollback |
+
 ---
 
 ## Core concepts
