@@ -303,5 +303,45 @@ expect_missing .claude/commands
 expect_file .claude/workflow-template/taken-over/.claude/commands/go.md "old command"
 expect_log "nothing is committed"
 
+# --- Kept from the acceptance of agent-install ---
+# A skill with the name of a template skill means an older workflow, even without
+# workflow.conf: a plain installation would replace it without asking.
+new_repo template-named-skill
+mkdir -p "$REPO_DIR/.claude/skills/close"
+echo "old close" > "$REPO_DIR/.claude/skills/close/SKILL.md"
+git_in add -A && git_in commit -qm old
+installer fail -- --yes
+expect_log "--take-over"
+expect_file .claude/skills/close/SKILL.md "old close"
+
+old_workflow take-over-dirty
+echo "uncommitted" >> "$REPO_DIR/CLAUDE.md"
+installer fail -- --take-over --yes .claude/commands
+[ -f "$REPO_DIR/.claude/commands/go.md" ] || fail "an old file was deleted on a dirty tree"
+[ "$(head_branch)" = main ] || fail "a branch was created on a dirty tree"
+
+old_workflow take-over-own-key
+echo "MY_KEY=1" >> "$REPO_DIR/.claude/workflow.conf"
+git_in commit -qam "own key"
+installer ok -- --take-over --yes .claude/commands .claude/skills/meta
+expect_conf MY_KEY=1
+[ -z "$(grep -oE '^[A-Z_]+=' "$REPO_DIR/.claude/workflow.conf" | sort | uniq -d)" ] \
+    || fail "a key of workflow.conf is there twice"
+M="$REPO_DIR/.claude/workflow-template/manifest"
+while read -r kind hash path; do
+    [ "$kind" = file ] || continue
+    [ "$(git_in hash-object "$path" 2>/dev/null)" = "$hash" ] || fail "manifest hash of $path"
+done < "$M"
+# An update from a changed template after the take-over: the changed template skill
+# is replaced without a question, the own skill stays.
+CASE=take-over-then-changed-template
+NEW="$TMP/new-template"
+mkdir -p "$NEW" && cp -a "$ROOT/template" "$ROOT/scripts" "$NEW/"
+echo "New template line." >> "$NEW/template/.claude/skills/close/SKILL.md"
+git_in checkout -q main && git_in merge -q --ff-only "$UPDATE_BRANCH" && git_in branch -q -D "$UPDATE_BRANCH"
+installer ok WT_SOURCE="$NEW" -- --yes
+grep -q "New template line." "$REPO_DIR/.claude/skills/close/SKILL.md" || fail "the changed skill is not replaced"
+expect_file .claude/skills/own/SKILL.md "own skill"
+
 [ "$FAILED" -eq 0 ] || exit 1
 echo "OK: install-agent"
