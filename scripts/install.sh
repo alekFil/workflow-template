@@ -923,6 +923,18 @@ EXISTING_GITIGNORE=""
 fetch_template
 prepare_template
 
+# A skill of the project with the name of a template skill is an older workflow too:
+# a new installation would replace it without asking.
+for skill in "$TEMPLATE_DIR"/.claude/skills/*/; do
+    name=$(basename "$skill")
+    if [ -e ".claude/skills/$name" ]; then
+        echo -e "${RED}Error:${NC} .claude/skills/$name has the name of a template skill: this"
+        echo "project has an older workflow without the install manifest ($MANIFEST)."
+        echo "Take it over with install.sh --take-over (SETUP.md); nothing is changed."
+        exit 1
+    fi
+done
+
 # Workflow files are replaced. The project's CLAUDE.md and its files in .context/ and
 # docs/ are never overwritten: only the missing ones are added.
 for item in "$TEMPLATE_DIR"/* "$TEMPLATE_DIR"/.[!.]*; do
