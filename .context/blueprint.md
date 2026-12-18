@@ -32,7 +32,8 @@
 - `.claude/rules/` – правила workflow и текста; плюс `no-placeholder-leaks.md`.
 - `.claude/skills/<name>/SKILL.md` – 18 скиллов, копии шаблонных; `organize` свой,
   `lead` отличается путем к `WORKFLOW.md`.
-- `.claude/scripts/workflow.sh`, `runner.py` – копии шаблонных скриптов.
+- `.claude/scripts/workflow.sh`, `runner.py`, `.claude/runner/Dockerfile` – копии
+  шаблонных файлов.
 - `.context/blueprint.md` – этот файл; `.context/tasks/` – карточки задач;
   `.context/status.md` – генерируется `/report`, не в git.
 - `.context/history/retros/` – ретроспективы; `.context/notes/` – приватные заметки.
@@ -60,9 +61,14 @@
   для pull request – `hosting`, `merge-state`, `watch-merge`, `finish-merge`.
 - `.claude/scripts/runner.py` – выполняет одну карточку через `/go` в песочнице,
   проводит приемку и возвращает ветку задачи. При `RUNNER_ISOLATION=docker` агент и
-  каждая проверка работают в своих контейнерах Docker. Образ по умолчанию `runner.py`
-  собирает сам, `RUNNER_IMAGE` задает образ проекта. Агент входит по токену
-  `claude setup-token`.
+  каждая проверка работают в своих контейнерах Docker. Агент входит по токену
+  `claude setup-token`. `RUNNER_NETWORK=allowlist` (по умолчанию) ставит контейнеры во
+  внутреннюю сеть запуска. Выход наружу идет только через прокси запуска
+  (`runner.py --proxy`): API Anthropic, PyPI, npm и хосты `RUNNER_ALLOW_HOSTS`.
+  Режиму нужен Docker 26 или новее. `open` дает любую сеть.
+- `.claude/runner/Dockerfile` – образ Runner по умолчанию: bash, git, python3,
+  `claude`. `runner.py` собирает его с тегом по содержимому каталога и пересобирает
+  образ старше 7 дней. `RUNNER_IMAGE` задает готовый образ проекта.
 - `.context/blueprint.md` – заготовка устройства; `tasks/`, `discussions/`,
   `history/`, `notes/` – пустые.
 - `.gitignore` – `notes/`, `status.md`, локальные настройки.
@@ -125,5 +131,7 @@ workflow.sh tasks / roadmap / done → next, task, roadmap, report, retro
 .claude/workflow.conf, карточка, *.accept.sh → runner.py → /go, workflow.sh hosting
 LEAD в workflow.conf → CLAUDE.md, lead
 Docker, ~/.config/workflow-runner/claude-token → runner.py (RUNNER_ISOLATION=docker)
+.claude/runner/Dockerfile → runner.py (образ без RUNNER_IMAGE)
+RUNNER_NETWORK, RUNNER_ALLOW_HOSTS, HTTPS_PROXY → прокси запуска в runner.py
 scripts/install.sh → template/, workflow.sh bootstrap
 ```
