@@ -1,6 +1,6 @@
 ---
 title: "Обновление проекта до текущего шаблона одной командой"
-status: next
+status: in-progress
 priority: 1
 created: 2026-12-18
 ---
@@ -72,3 +72,126 @@ Workflow есть, если в проекте есть `.claude/workflow.conf` �
 - Формат markdown шаблона под проекты: выравнивание таблиц, перенос длинных строк.
   Проба на `iteach-academy` показала, что без него diff обновления шумный. Это
   отдельная задача.
+
+## Plan
+
+### Context
+`install.sh` ставит шаблон один раз. Обновить проект до новой версии шаблона нечем.
+Задача добавляет манифест установки и режим обновления в `install.sh`.
+Depends on: –
+
+### What to implement
+1. `install.sh`: функции `fetch_template` (источник шаблона) и `prepare_template`
+   (подстановки и правки профиля во временном каталоге). Установка и обновление
+   используют обе функции.
+   Строка `installer <hash> .claude/settings.json` записывает файл, который создает
+   сама установка (`HIDE_COMMITS`). Обновление переносит строку без изменений.
+2. `install.sh`: выбор действия по состоянию проекта. Манифест
+   `.claude/workflow-template/manifest` – обновление. `.claude/workflow.conf` или
+   `.claude/skills/` без манифеста – отказ с кодом 1 и ссылкой на перевод проекта.
+   Иначе – установка. Выбор режима идет сразу после проверки `.git`, до вопроса о
+   непустом каталоге.
+3. Манифест: строки `answer <KEY> <value>` (`PROFILE`, `PROJECT_NAME`, `COMM_LANG`,
+   `CONTEXT_LANG`, `CODE_LANG`) и `file <hash> <path>`. Хэш – `git hash-object`.
+   Рядом `.claude/workflow-template/CLAUDE.md.installed` – шаблонный `CLAUDE.md`
+   после подстановок. Установка пишет оба файла до первого коммита.
+4. Обновление: чистое рабочее дерево и свободное имя ветки – иначе отказ без
+   изменений. Шаблон готовится с ответами манифеста. Для каждого файла шаблона
+   (`WORKFLOW.md`, `.claude/{skills,rules,scripts,runner}/`) план действий по
+   таблице ниже. Вопросы задаются до изменений. Если менять нечего – итог «Nothing
+   to update», ветки и коммита нет. Иначе ветка `feature/workflow-update-<date>` от
+   текущей ветки, изменения, `git add -A .`, один коммит
+   `chore: update workflow from template`. Профили `own-oss` и `contribution`:
+   коммит в текущую ветку без новой ветки (`.claude/rules/profiles.md`: у
+   репозитория контекста одна ветка `main`). Чистое дерево – пустой
+   `git status --porcelain`, неотслеживаемые файлы тоже мешают. Манифест и
+   `CLAUDE.md.installed` пишутся последними. При ошибке после создания ветки
+   `trap` печатает шаги восстановления: вернуться на прежнюю ветку и удалить новую.
+5. Таблица решений по файлу (П – файл проекта, С – хэш в манифесте, Н – новая версия):
+   - П = С, Н = С – ничего; П = С, Н ≠ С – заменить;
+   - П ≠ С (изменен или удален), Н = С – оставить молча, итог называет файл;
+   - П ≠ С, П = Н – ничего;
+   - П ≠ С, Н ≠ С, П ≠ Н – вопрос «keep / take», по умолчанию keep;
+   - файла нет в новой версии: П = С – удалить; П ≠ С – вопрос «keep / delete»,
+     по умолчанию keep, оставленный файл уходит из манифеста;
+   - новый файл шаблона: в проекте нет – добавить; есть такой же – взять в манифест;
+     есть другой – не трогать, итог называет файл.
+   Манифест после обновления хранит хэш новой версии шаблона.
+6. `workflow.conf`: ключи новой версии, которых нет в проекте. Вопрос
+   `KEY (default: <value>)`, пустой ответ и `--yes` – значение шаблона. Ключ
+   дописывается в конец с комментарием над ним из шаблона.
+7. `CLAUDE.md`: `diff -u` между `CLAUDE.md.installed` и новой версией, затем
+   `CLAUDE.md.installed` заменяется. Сам `CLAUDE.md` не меняется.
+8. `.gitignore`: блок `# workflow-template:start/end` пересобирается на месте по
+   новой версии; строки вне блока не дублируются.
+9. Если `.claude/` скрыт от git (`git check-ignore`), обновление меняет файлы без
+   ветки и коммита и пишет об этом в итоге.
+10. `--yes` – ответы по умолчанию без вопросов; на установку не влияет.
+11. Дефект: `WORKFLOW.md` не входит в подстановки плейсхолдеров.
+12. `uninstall.sh`: с манифестом удаляет файлы манифеста, каталог
+    `.claude/workflow-template/`, `installer`-файл без изменений, `workflow.conf`, `CLAUDE.md`, `WORKFLOW.md`,
+    `.context/`, пустые каталоги `.claude/`; итог называет оставшиеся файлы
+    `.claude/`. Без манифеста – как сейчас (весь `.claude/`). Ответ из `/dev/tty`,
+    без терминала – из stdin.
+13. `workflow.sh update [--yes]`: скачивает `install.sh` из `WT_REF` (по умолчанию
+    `main`) во временный файл и запускает его в корне; с `WT_SOURCE` запускает
+    `$WT_SOURCE/scripts/install.sh`. Справка `workflow.sh` печатает шапку файла по
+    диапазону строк: диапазон сдвигается вместе с шапкой. Обе копии `workflow.sh`
+    одинаковые.
+14. `.claude/rules/project-workflow.md`: шаблон называет его в `CLAUDE.md`,
+    `WORKFLOW.md` и в скилле `organize` шаблона.
+15. Документация: `SETUP.md` (раздел «Update»), `WORKFLOW.md` (раздел обновления,
+    команда `workflow.sh update`, абзац о `.claude/runner/`).
+16. Тест `scripts/tests/install-update.sh`: манифест и таблица `WORKFLOW.md` после
+    установки; отказ без манифеста; отказ на грязном дереве; «Nothing to update»;
+    обновление с измененным шаблоном (замена, удаление, новый файл, новый ключ,
+    `.gitignore`, diff `CLAUDE.md`, свой файл оставлен с `--yes`, ответ «take»
+    без `--yes`, удаленный шаблоном измененный файл, новый файл шаблона с занятым
+    именем); занятое имя ветки; профиль `own-oss` без ветки; скрытый `.claude/` без
+    коммита; `uninstall.sh` из stdin с файлом проекта и `settings.json`;
+    `workflow.sh update` с `WT_SOURCE`. Тест добавляется в `RUNNER_CHECK`.
+
+### Files
+Create:
+- `scripts/tests/install-update.sh`
+
+Edit:
+- `scripts/install.sh` – функции, режимы, манифест, обновление, дефект
+- `scripts/uninstall.sh` – манифест, stdin
+- `template/.claude/scripts/workflow.sh`, `.claude/scripts/workflow.sh` – `update`
+- `template/CLAUDE.md`, `template/WORKFLOW.md` – `project-workflow.md`, обновление
+- `template/.claude/skills/organize/SKILL.md` – `project-workflow.md`
+- `SETUP.md` – раздел «Update»
+- `.claude/workflow.conf` – новый тест в `RUNNER_CHECK`
+
+### Constraints
+- Obvious bug or tech debt directly on the path: fix and document in "Changes along the way".
+- Non-obvious or affects architecture: stop, describe options, wait for owner's choice.
+- Установка в пустой и непустой репозиторий не меняет поведение, кроме манифеста и
+  дефекта `WORKFLOW.md`.
+- Обновление не меняет `CLAUDE.md`, `.context/`, `docs/` и файлы `.claude/` вне
+  манифеста.
+- Шаблон не поставляет `.claude/rules/project-workflow.md`.
+- `template/` сохраняет плейсхолдеры.
+
+### Verification
+- `bash scripts/tests/install-docs.sh` – `OK`.
+- `bash scripts/tests/install-update.sh` – `OK`.
+- `python3 scripts/tests/test_runner.py` проходит.
+- `bash -n` для `install.sh`, `uninstall.sh`, `workflow.sh`; `shellcheck`, если есть.
+- `diff template/.claude/scripts/workflow.sh .claude/scripts/workflow.sh` – пусто.
+- `grep -c '{PROJECT_NAME}' WORKFLOW.md` в установленном проекте больше 0 (в тесте).
+
+### Changes along the way
+- Карточка требует ветку `feature/workflow-update-<date>`. В профилях `own-oss` и
+  `contribution` обновление коммитит в текущую ветку: правило `profiles.md`
+  запрещает ветки задач в репозитории контекста.
+- `/check-plan` предложил разделить задачу: 4 компонента. Задача остается одной:
+  объем задал владелец в карточке.
+- `.context/blueprint.md` §2.3 описывает только установку. Правку предлагает итог
+  задачи, файл меняет владелец или `/sync`.
+
+## ADR candidates
+- Шаблон – эталон: обновление заменяет файлы шаблона по манифесту, дополнения проекта
+  живут в `.claude/rules/project-workflow.md`. Снимает оговорку ADR
+  `2026-12-16-runner-in-template` «пути обновления шаблона пока нет».
