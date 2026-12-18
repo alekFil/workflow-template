@@ -15,7 +15,10 @@ from .claude/runner/Dockerfile). An optional <TASKS_DIR>/<slug>.accept.sh checks
 task; it must fail before the run.
 
 With RUNNER_ISOLATION=docker the agent and every check run in containers that see only
-the clones of the run, in the Docker network NETWORK. The agent logs in with
+the clones of the run. RUNNER_NETWORK=open puts them in the Docker network NETWORK;
+allowlist (the default) puts them in an internal network of the run, where the proxy
+of the run (`runner.py --proxy`) lets only DEFAULT_ALLOW_HOSTS and RUNNER_ALLOW_HOSTS
+through, by way of the owner's HTTPS_PROXY if it is set. The agent logs in with
 CLAUDE_CODE_OAUTH_TOKEN (`claude setup-token`) from the environment or from
 TOKEN_FILE.
 
@@ -24,18 +27,24 @@ directory. Exit code 0 means status "finished".
 """
 from __future__ import annotations
 
+import base64
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 import re
 import shutil
 import signal
+import socket
+import socketserver
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
+from urllib.parse import unquote, urlsplit
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import NamedTuple
@@ -60,6 +69,8 @@ CONF_DEFAULTS = {
     "RUNNER_TIMEOUT": "45",
     "RUNNER_ISOLATION": "none",
     "RUNNER_IMAGE": "",
+    "RUNNER_NETWORK": "allowlist",
+    "RUNNER_ALLOW_HOSTS": "",
 }
 # Variables that move the run away from the owner's subscription login.
 FOREIGN_AUTH = (
@@ -86,6 +97,30 @@ RUNNER_DIR = ".claude/runner"
 IMAGE_MAX_DAYS = 7
 # Containers of the runner do not share a network with other containers of the server.
 NETWORK = "workflow-runner"
+# RUNNER_NETWORK: open – the network NETWORK, any address; allowlist – a network of the
+# run without a way out, except the proxy of the run.
+NETWORKS = ("open", "allowlist")
+# The proxy lets these hosts through; RUNNER_ALLOW_HOSTS of the project adds to them.
+DEFAULT_ALLOW_HOSTS = (
+    "api.anthropic.com",
+    "pypi.org",
+    "files.pythonhosted.org",
+    "registry.npmjs.org",
+)
+# A host name, or "*." and a domain for its subdomains.
+HOST_PATTERN = r"(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*"
+PROXY_PORT = 3128
+# The first Docker whose internal networks do not resolve outside names.
+DOCKER_MIN = 26
+PROXY_START = 30
+# The variables of the owner's own proxy, for example a corporate squid: the proxy of
+# the run and the image build go through it; the agent never gets it.
+OWNER_PROXY = {
+    "RUNNER_UPSTREAM_HTTPS": ("HTTPS_PROXY", "https_proxy"),
+    "RUNNER_UPSTREAM_HTTP": ("HTTP_PROXY", "http_proxy"),
+    "RUNNER_UPSTREAM_NO_PROXY": ("NO_PROXY", "no_proxy"),
+}
+BUILD_PROXY = ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy")
 # Set by a calling git hook, they would point git at the wrong repository.
 GIT_LOCAL = (
     "GIT_DIR",
@@ -353,6 +388,305 @@ def card_fields(content):
     return fields
 
 
+# --- The proxy of the run ------------------------------------------------------
+#
+# `runner.py --proxy` runs in a container of its own, in the network of the run and in
+# NETWORK. The agent and the checks reach the outside only through it.
+
+
+class Upstream(NamedTuple):
+    """The owner's proxy: where to connect and the header that logs in."""
+
+    host: str
+    port: int
+    authorization: str | None
+    secrets: tuple  # the password as given and decoded: either may show up in a text
+
+
+def parse_upstream(url):
+    """The proxy of a HTTPS_PROXY-like value; ValueError names the problem, not the value."""
+    if "://" not in url:
+        url = f"http://{url}"
+    parts = urlsplit(url)
+    if parts.scheme != "http":
+        raise ValueError(f"the scheme {parts.scheme} is not supported, use http://")
+    try:
+        port = parts.port or 80
+    except ValueError:
+        raise ValueError("the port is not a number") from None
+    if not parts.hostname:
+        raise ValueError("no host")
+    authorization = None
+    if parts.username is not None:
+        password = unquote(parts.password or "")
+        login = f"{unquote(parts.username)}:{password}".encode()
+        authorization = "Basic " + base64.b64encode(login).decode()
+    secrets = tuple({parts.password, unquote(parts.password)} - {""}) if parts.password else ()
+    return Upstream(parts.hostname, port, authorization, secrets)
+
+
+def host_matches(host, patterns):
+    host = host.lower().rstrip(".")
+    for pattern in patterns:
+        if pattern.startswith("*."):
+            if host.endswith(pattern[1:]):
+                return True
+        elif host == pattern:
+            return True
+    return False
+
+
+def bypasses(host, no_proxy):
+    """Whether NO_PROXY sends the host past the owner's proxy."""
+    host = host.lower().rstrip(".")
+    for entry in re.split(r"[,\s]+", no_proxy.lower()):
+        if entry == "*":
+            return True
+        entry = entry.lstrip("*").lstrip(".")
+        if entry and (host == entry or host.endswith("." + entry)):
+            return True
+    return False
+
+
+class ProxyRefusal(Exception):
+    """An answer to the client: the HTTP status and the text."""
+
+    def __init__(self, status, text):
+        super().__init__(text)
+        self.status = status
+
+
+def read_head(sock):
+    """The bytes up to the end of the HTTP head, and the bytes after it."""
+    data = b""
+    while b"\r\n\r\n" not in data:
+        chunk = sock.recv(65536)
+        if not chunk:
+            raise ProxyRefusal(400, "the request ended early")
+        data += chunk
+        if len(data) > 65536:
+            raise ProxyRefusal(400, "the request head is too long")
+    head, _, rest = data.partition(b"\r\n\r\n")
+    return head.decode("latin-1"), rest
+
+
+def request_body_length(headers):
+    """The length of the body of a plain HTTP request, from its headers."""
+    length = 0
+    for line in headers:
+        name, _, value = line.partition(":")
+        name = name.strip().lower()
+        if name == "transfer-encoding":
+            raise ProxyRefusal(400, "a chunked request through the proxy is not supported")
+        if name == "content-length":
+            try:
+                length = int(value.strip())
+            except ValueError:
+                raise ProxyRefusal(400, "Content-Length is not a number") from None
+    return length
+
+
+def send_body(client, server, rest, length):
+    """Send `length` bytes of the body, `rest` first; drop whatever follows."""
+    data = rest[:length]
+    server.sendall(data)
+    left = length - len(data)
+    while left > 0:
+        chunk = client.recv(min(left, 65536))
+        if not chunk:
+            break
+        server.sendall(chunk)
+        left -= len(chunk)
+
+
+def pipe(source, target):
+    try:
+        while True:
+            data = source.recv(65536)
+            if not data:
+                break
+            target.sendall(data)
+    except OSError:
+        pass
+    finally:
+        try:
+            target.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
+
+class ProxyConfig(NamedTuple):
+    allow: tuple  # hosts and "*." patterns
+    private: tuple  # hosts that may have an address that is not public
+    https: Upstream | None
+    http: Upstream | None
+    no_proxy: str
+    log: object  # a function that takes a line
+
+
+class ProxyHandler(socketserver.BaseRequestHandler):
+    config: ProxyConfig
+
+    def handle(self):
+        client = self.request
+        try:
+            head, rest = read_head(client)
+            lines = head.split("\r\n")
+            method, target, version = (lines[0].split(" ") + ["", ""])[:3]
+            if method == "CONNECT":
+                host, _, port = target.rpartition(":")
+                host = host.strip("[]")
+                tunnel = True
+            else:
+                url = urlsplit(target)
+                if url.scheme != "http" or not url.hostname:
+                    raise ProxyRefusal(400, f"not a proxy request: {target[:100]}")
+                host, port = url.hostname, url.port or 80
+                tunnel = False
+                body = request_body_length(lines[1:])
+            try:
+                port = int(port)
+            except ValueError:
+                raise ProxyRefusal(400, f"no port in {target[:100]}") from None
+            server = self.open(host, port, tunnel, method, target, version, lines[1:])
+        except ProxyRefusal as refusal:
+            reason = {400: "Bad Request", 403: "Forbidden", 502: "Bad Gateway"}[refusal.status]
+            text = f"runner proxy: {refusal}\n".encode()
+            answer = (
+                f"HTTP/1.1 {refusal.status} {reason}\r\nContent-Type: text/plain\r\n"
+                f"Content-Length: {len(text)}\r\nConnection: close\r\n\r\n"
+            )
+            try:
+                client.sendall(answer.encode() + text)
+            except OSError:
+                pass
+            return
+        except OSError:
+            return
+        # A long answer may pause: no limit once the connection is made.
+        server.settimeout(None)
+        with server:
+            if not tunnel:
+                # One request and its body only: a next request on the same connection
+                # could name another host and pass the list.
+                send_body(client, server, rest, body)
+                pipe(server, client)
+                return
+            if rest:
+                server.sendall(rest)
+            other = threading.Thread(target=pipe, args=(client, server), daemon=True)
+            other.start()
+            pipe(server, client)
+            other.join()
+
+    def open(self, host, port, tunnel, method, target, version, headers):
+        """The connection to the host or to the owner's proxy, ready for the bytes."""
+        config = self.config
+        if not host_matches(host, config.allow):
+            config.log(f"denied {host}")
+            raise ProxyRefusal(403, f"{host} is not allowed: add it to RUNNER_ALLOW_HOSTS")
+        upstream = config.https if tunnel else config.http
+        if upstream and bypasses(host, config.no_proxy):
+            upstream = None
+        # The proxy's own header, and a request at a time: the next one may go elsewhere.
+        kept = [
+            line
+            for line in headers
+            if line.split(":")[0].strip().lower()
+            not in ("proxy-authorization", "proxy-connection", "connection", "keep-alive")
+        ]
+        if upstream:
+            server = self.connect(host, [(upstream.host, upstream.port)])
+            login = [f"Proxy-Authorization: {upstream.authorization}"] if upstream.authorization else []
+            if tunnel:
+                ask = [f"CONNECT {host}:{port} HTTP/1.1", f"Host: {host}:{port}", *login]
+                server.sendall(("\r\n".join(ask) + "\r\n\r\n").encode())
+                answer, early = read_head(server)
+                status = (answer.split(" ") + [""])[1]
+                if status != "200":
+                    server.close()
+                    config.log(f"failed {host}: the upstream proxy answered {status}")
+                    raise ProxyRefusal(502, f"the upstream proxy answered {status} for {host}")
+                self.request.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n" + early)
+                return server
+            request = [f"{method} {target} {version}", *kept, *login, "Connection: close"]
+        else:
+            server = self.connect(host, self.addresses(host, port))
+            if tunnel:
+                self.request.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                return server
+            url = urlsplit(target)
+            path = (url.path or "/") + (f"?{url.query}" if url.query else "")
+            request = [f"{method} {path} {version}", *kept, "Connection: close"]
+        server.sendall(("\r\n".join(request) + "\r\n\r\n").encode("latin-1"))
+        return server
+
+    def addresses(self, host, port):
+        """Public addresses of the host: others are containers and services of the server.
+
+        The connection goes to a checked address, not to the name: a second lookup
+        could give another one.
+        """
+        try:
+            found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except OSError as error:
+            self.config.log(f"failed {host}: {error}")
+            raise ProxyRefusal(502, f"cannot resolve {host}") from None
+        private = host_matches(host, self.config.private)
+        public = [
+            sockaddr[:2]
+            for *_, sockaddr in found
+            if private or ipaddress.ip_address(sockaddr[0]).is_global
+        ]
+        if not public:
+            self.config.log(f"denied {host}: the address {found[0][4][0]} is not public")
+            raise ProxyRefusal(403, f"{host} has no public address")
+        return public
+
+    def connect(self, host, addresses):
+        error = None
+        for address in addresses:
+            try:
+                return socket.create_connection(address, timeout=NETWORK_TIMEOUT)
+            except OSError as failure:
+                error = failure
+        self.config.log(f"failed {host}: {error}")
+        raise ProxyRefusal(502, f"cannot connect to {host}")
+
+
+class ProxyServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def make_proxy(config, port=PROXY_PORT, bind="0.0.0.0"):
+    handler = type("Handler", (ProxyHandler,), {"config": config})
+    return ProxyServer((bind, port), handler)
+
+
+def proxy_main():
+    """The entry of the proxy container: settings come in RUNNER_PROXY_* variables."""
+
+    def say(text):
+        print(f"runner proxy: {text}", file=sys.stderr, flush=True)
+
+    def upstream(name):
+        value = os.environ.get(name)
+        return parse_upstream(value) if value else None
+
+    config = ProxyConfig(
+        allow=tuple(os.environ.get("RUNNER_PROXY_ALLOW", "").split()),
+        private=tuple(os.environ.get("RUNNER_PROXY_PRIVATE", "").split()),
+        https=upstream("RUNNER_UPSTREAM_HTTPS"),
+        http=upstream("RUNNER_UPSTREAM_HTTP"),
+        no_proxy=os.environ.get("RUNNER_UPSTREAM_NO_PROXY", ""),
+        log=say,
+    )
+    server = make_proxy(config)
+    say(f"listening on {PROXY_PORT}")
+    server.serve_forever()
+
+
 class Runner:
     def __init__(self, slug):
         self.slug = slug
@@ -364,6 +698,14 @@ class Runner:
         self.image = None
         self.image_name = None
         self.containers = 0
+        self.proxy = None
+        self.run_network = None
+        # Values of the run that no kept text may show: the token.
+        self.secrets = []
+        # Passwords of the owner's proxy: only the proxy of the run gets them, so only
+        # proxy.log may show them. A short one would garble every other text.
+        self.proxy_secrets = []
+        self.owner_proxy = {}
         self.result = {
             "status": "error",
             "task": slug,
@@ -413,20 +755,33 @@ class Runner:
                 if os.environ.get(name):
                     raise RunError(f"{name} is set: the run would not use the subscription")
             self.token = os.environ.get(TOKEN) or None
+            self.secrets += [self.token] if self.token else []
             return
         # Only the token goes into a container, not the rest of this environment.
         done = run(["docker", "version", "--format", "{{.Server.Version}}"], ROOT, NETWORK_TIMEOUT)
         if done.code != 0:
             answer = "no answer" if done.code is None else done.err.strip()[-300:]
             raise RunError(f"docker is not available: {answer}")
+        major = re.match(r"(\d+)\.", done.out.strip())
+        # An older Docker forwards DNS queries of an internal network to the outside:
+        # a way out past the proxy.
+        if self.allowlist and major and int(major.group(1)) < DOCKER_MIN:
+            raise RunError(
+                f"RUNNER_NETWORK=allowlist needs Docker {DOCKER_MIN} or newer,"
+                f" the server has {done.out.strip()}"
+            )
         self.token = os.environ.get(TOKEN) or self.read_token()
         if not self.token:
             raise RunError(
                 f"no {TOKEN}: run `claude setup-token`, then set the variable"
                 f" or write the token to {TOKEN_FILE}"
             )
+        self.secrets.append(self.token)
+        self.read_owner_proxy()
         self.prepare_network()
         self.prepare_image()
+        if self.allowlist:
+            self.start_proxy()
 
     def check_login(self):
         command, env, name = self.contained(["claude", "auth", "status"], "/", agent=True)
@@ -442,6 +797,27 @@ class Runner:
         if not logged_in:
             how = "check the token" if name else "run `claude auth login`"
             raise RunError(f"claude is not logged in: {how}")
+
+    def read_owner_proxy(self):
+        """{variable of the proxy container: value} of the owner's proxy, checked."""
+        self.owner_proxy = {}
+        # Only the proxy of the run uses it: with open the value is not checked.
+        if not self.allowlist:
+            return
+        for name, sources in OWNER_PROXY.items():
+            value = next((os.environ[key] for key in sources if os.environ.get(key)), None)
+            if not value:
+                continue
+            self.owner_proxy[name] = value
+            if name == "RUNNER_UPSTREAM_NO_PROXY":
+                continue
+            try:
+                upstream = parse_upstream(value)
+            except ValueError as error:
+                raise RunError(f"{sources[0]}: {error}") from None
+            self.proxy_secrets += upstream.secrets
+            if is_loopback(upstream.host):
+                raise RunError(f"{sources[0]} points to this machine: a container cannot reach it")
 
     @staticmethod
     def read_token():
@@ -463,6 +839,85 @@ class Runner:
         if created.code != 0 and run(inspect, ROOT, NETWORK_TIMEOUT).code != 0:
             answer = "no answer" if created.code is None else created.err.strip()[-300:]
             raise RunError(f"docker cannot create the network {NETWORK}: {answer}")
+
+    def start_proxy(self):
+        """The network of the run without a way out, and the proxy, the only way out."""
+        name = f"workflow-runner-{self.run_dir.name}"
+        label = f"workflow-runner={self.run_dir.name}"
+        command = ["docker", "network", "create", "--internal", "--label", label, name]
+        # Remembered first: a stop signal during the create must not leave it behind.
+        self.run_network = name
+        created = run(command, ROOT, NETWORK_TIMEOUT)
+        if created.code != 0:
+            answer = "no answer" if created.code is None else created.err.strip()[-300:]
+            raise RunError(f"docker cannot create the network {name}: {answer}")
+        # The proxy runs this file; a copy, so that an edit during the run does not count.
+        folder = self.run_dir / "proxy"
+        if ":" in str(folder):
+            raise RunError(f"docker cannot mount a path with a colon: {folder}")
+        folder.mkdir()
+        shutil.copy(Path(__file__), folder / "runner.py")
+        hosts = sorted(set(DEFAULT_ALLOW_HOSTS) | set(self.allow_hosts))
+        env = clean_env()
+        env.update(self.owner_proxy)
+        self.proxy = f"{name}-proxy"
+        docker = [
+            "docker", "run", "-d", "--init",
+            "--name", self.proxy, "--label", label,
+            "--user", f"{os.getuid()}:{os.getgid()}",
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+            "--network", NETWORK,
+            "-v", f"{folder}:{folder}:ro",
+            "-e", f"RUNNER_PROXY_ALLOW={' '.join(hosts)}",
+            "-e", f"RUNNER_PROXY_PRIVATE={' '.join(self.allow_hosts)}",
+        ]  # fmt: skip
+        # By name: the password of the owner's proxy is not in the arguments.
+        for key in self.owner_proxy:
+            docker += ["-e", key]
+        docker += [self.image, "python3", str(folder / "runner.py"), "--proxy"]
+        started = run(docker, ROOT, NETWORK_TIMEOUT, env)
+        if started.code != 0:
+            answer = "no answer" if started.code is None else started.err.strip()[-300:]
+            raise RunError(f"docker cannot start the proxy: {answer}")
+        command = ["docker", "network", "connect", name, self.proxy]
+        connected = run(command, ROOT, NETWORK_TIMEOUT)
+        if connected.code != 0:
+            answer = "no answer" if connected.code is None else connected.err.strip()[-300:]
+            raise RunError(f"docker cannot connect the proxy to {name}: {answer}")
+        deadline = time.monotonic() + PROXY_START
+        while "runner proxy: listening" not in self.proxy_log():
+            if time.monotonic() > deadline:
+                raise RunError(f"the proxy did not start in {PROXY_START} s: see proxy.log")
+            time.sleep(POLL)
+        log(f"proxy {self.proxy}, allowed: {' '.join(hosts)}")
+
+    def proxy_log(self):
+        done = run(["docker", "logs", self.proxy], ROOT, NETWORK_TIMEOUT)
+        return done.out + done.err
+
+    def stop_proxy(self):
+        """Remove the proxy and the network of the run; name the refused hosts."""
+        if self.proxy:
+            text = self.mask(self.proxy_log())
+            for secret in self.proxy_secrets:
+                text = text.replace(secret, "***")
+            (self.run_dir / "proxy.log").write_text(text, encoding="utf-8")
+            refused = re.findall(r"^runner proxy: denied ([^\s:]+)", text, re.MULTILINE)
+            if refused:
+                hosts = ", ".join(dict.fromkeys(refused))
+                self.result["notes"].append(
+                    f"the proxy refused {hosts}: add the hosts the task needs to"
+                    " RUNNER_ALLOW_HOSTS, see proxy.log"
+                )
+            remove_container(self.proxy)
+            self.proxy = None
+        if self.run_network:
+            command = ["docker", "network", "rm", self.run_network]
+            removed = run(command, ROOT, NETWORK_TIMEOUT)
+            # A network that a failed create never made is not worth a note.
+            if removed.code != 0 and "not found" not in removed.err:
+                self.result["notes"].append(f"the network {self.run_network} is not removed")
+            self.run_network = None
 
     def prepare_image(self):
         """The image of RUNNER_IMAGE, pulled if missing, or the default one.
@@ -508,10 +963,21 @@ class Runner:
             self.git_local("archive", "--format=tar", "-o", str(context), tree)
             # Every build is from scratch: cached layers of an older build would keep an
             # old claude under a new creation time.
-            command = ["docker", "build", "-t", self.image_name, "--pull", "--no-cache", "-"]
+            command = ["docker", "build", "-t", self.image_name, "--pull", "--no-cache"]
+            # By name, so the values are not in the arguments; Docker does not keep
+            # these arguments in the history of the image. Both cases: apt reads only
+            # http_proxy, other tools only HTTPS_PROXY.
+            env = clean_env()
+            for name in BUILD_PROXY:
+                value = os.environ.get(name.upper()) or os.environ.get(name.lower())
+                # A build container cannot reach the loopback of this machine.
+                if value and not (name.lower() != "no_proxy" and is_loopback(proxy_host(value))):
+                    env[name] = value
+                    command += ["--build-arg", name]
+            command.append("-")
             with open(context, "rb") as stdin:
                 try:
-                    made = self.make_image(command, stdin)
+                    made = self.make_image(command, stdin, env)
                 except RunError:
                     if not old:
                         raise
@@ -526,11 +992,11 @@ class Runner:
             run(["docker", "image", "rm", old[0]], ROOT, NETWORK_TIMEOUT)
         return made
 
-    def make_image(self, command, stdin=subprocess.DEVNULL):
+    def make_image(self, command, stdin=subprocess.DEVNULL, env=None):
         """Pull or build the image: its (id, creation time)."""
         action = command[1]
         log(f"docker {action} {self.image_name}")
-        done = run(command, ROOT, self.timeout, stdin=stdin)
+        done = run(command, ROOT, self.timeout, env, stdin=stdin)
         (self.run_dir / "image-build.log").write_text(done.out + done.err, encoding="utf-8")
         if done.code != 0:
             how = "did not end in time" if done.code is None else f"failed ({done.code})"
@@ -557,11 +1023,26 @@ class Runner:
             "--name", name, "--label", f"workflow-runner={self.run_dir.name}",
             "--user", f"{os.getuid()}:{os.getgid()}",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-            "--network", NETWORK,
+            "--network", self.run_network or NETWORK,
             "--tmpfs", f"{CONTAINER_HOME}:rw,exec,mode=1777",
             "-e", f"HOME={CONTAINER_HOME}",
             "-w", str(workdir),
         ]  # fmt: skip
+        if self.proxy:
+            # Every variable explicitly: otherwise the docker client adds the owner's
+            # proxy from the "proxies" of ~/.docker/config.json.
+            address = f"http://{self.proxy}:{PROXY_PORT}"
+            values = {
+                "HTTPS_PROXY": address,
+                "HTTP_PROXY": address,
+                "NO_PROXY": "localhost,127.0.0.1",
+                "FTP_PROXY": "",
+                "ALL_PROXY": "",
+            }
+            for key, value in values.items():
+                docker += ["-e", f"{key}={value}", "-e", f"{key.lower()}={value}"]
+            # Telemetry would only add refusals.
+            docker += ["-e", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"]
         for path, mode in mounts:
             if ":" in str(path):
                 raise RunError(f"docker cannot mount a path with a colon: {path}")
@@ -611,6 +1092,15 @@ class Runner:
         self.isolation = self.conf["RUNNER_ISOLATION"] or "none"
         if self.isolation not in ISOLATIONS:
             raise RunError(f"RUNNER_ISOLATION={self.isolation} is unknown: use none or docker")
+        self.network = self.conf["RUNNER_NETWORK"] or "allowlist"
+        if self.network not in NETWORKS:
+            raise RunError(f"RUNNER_NETWORK={self.network} is unknown: use open or allowlist")
+        self.allow_hosts = self.conf["RUNNER_ALLOW_HOSTS"].lower().split()
+        for host in self.allow_hosts:
+            if not re.fullmatch(HOST_PATTERN, host):
+                raise RunError(f"RUNNER_ALLOW_HOSTS: {host} is not a host name")
+        # The setting acts only on containers.
+        self.allowlist = self.isolation == "docker" and self.network == "allowlist"
         if self.pull_request:
             command = ["bash", ".claude/scripts/workflow.sh", "hosting"]
             self.hosting = run(command, ROOT, NETWORK_TIMEOUT).out.strip()
@@ -874,13 +1364,15 @@ class Runner:
                     self.hide_token(self.log_file)
 
     def mask(self, text):
-        """The agent may print its environment: nothing the runner keeps shows the token."""
-        return text.replace(self.token, "***") if self.token else text
+        """The agent may print its environment: nothing the runner keeps shows a secret."""
+        for secret in self.secrets:
+            text = text.replace(secret, "***")
+        return text
 
     def hide_token(self, path):
-        if self.token and path.exists():
+        if self.secrets and path.exists():
             text = path.read_text(encoding="utf-8", errors="surrogateescape")
-            if self.token in text:
+            if any(secret in text for secret in self.secrets):
                 path.write_text(self.mask(text), encoding="utf-8", errors="surrogateescape")
 
     def read_event(self, line):
@@ -1076,7 +1568,27 @@ def interrupt(number, _frame):
     raise Interrupted(signal.Signals(number).name)
 
 
+def proxy_host(value):
+    """The host of a proxy address, with or without a scheme."""
+    try:
+        return urlsplit(value if "://" in value else f"http://{value}").hostname or ""
+    except ValueError:
+        return ""
+
+
+def is_loopback(host):
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def main(arguments):
+    if arguments == ["--proxy"]:
+        proxy_main()
+        return 0
     if len(arguments) != 1 or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", arguments[0]):
         print("Usage: python3 .claude/scripts/runner.py <slug>", file=sys.stderr)
         return 2
@@ -1097,6 +1609,13 @@ def main(arguments):
     except Exception as error:  # the calling session waits for the JSON in any case
         traceback.print_exc()
         runner.result["reason"] = f"{type(error).__name__}: {error}"
+    # The run is over: a stop signal must not leave the proxy or its network behind.
+    for name in STOP_SIGNALS:
+        signal.signal(name, signal.SIG_IGN)
+    try:
+        runner.stop_proxy()
+    except Exception as error:  # the result matters more than a proxy left behind
+        runner.result["notes"].append(f"the proxy is not removed: {error}")
     try:
         runner.release_image()
     except Exception as error:  # the result matters more than a tag left behind
