@@ -1534,6 +1534,8 @@ class RunnerTest(unittest.TestCase):
 
 
 def load_runner():
+    # No __pycache__ next to the script in the repository.
+    sys.dont_write_bytecode = True
     spec = importlib.util.spec_from_file_location("runner", ROOT / ".claude/scripts/runner.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
