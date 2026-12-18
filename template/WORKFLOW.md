@@ -12,22 +12,22 @@ placeholders of CLAUDE.md and .context/blueprint.md from the code of the project
 Claude takes the stack, the commands, the components and the main flow from the code;
 in the `own-oss` and `contribution` profiles – from the code in `code/`.
 
-| Placeholder | File | Purpose | Example |
-| --- | --- | --- | --- |
-| `{PROJECT_NAME}` | `CLAUDE.md`, `docs/product.md`, `.context/blueprint.md` | Project name in headings | `payment-service` |
-| `{COMMUNICATION_LANGUAGE}` | `CLAUDE.md` | Language Claude uses in chat | `English` |
-| `{CONTEXT_LANGUAGE}` | `CLAUDE.md` | Language of `.context/` and `docs/` | `Russian` |
-| `{CODE_COMMENTS_LANGUAGE}` | `CLAUDE.md` | Language for code comments | `English` |
-| `{PROJECT_DESCRIPTION}` | `CLAUDE.md` | One sentence: what the product is | `REST API for task tracking.` |
-| `{REPO_URL}` | `CLAUDE.md` | Repository URL | `https://github.com/org/payment-service` |
-| `{LAYER_*}` / `{TECH_*}` | `CLAUDE.md` | Stack table rows | `Backend` / `FastAPI` |
-| `{ARCHITECTURE_RULES}` | `CLAUDE.md` | Key constraints Claude must follow | `Business logic not in routers.` |
-| `{STATE_STORAGE}` | `CLAUDE.md` | Where application state lives | `Redis` |
-| `{RUNTIME_SETUP}` | `CLAUDE.md` | Dev commands: install, run, test | `uv sync` / `uv run pytest`; no `pyproject.toml`: `uv venv` / `uv pip install -r requirements.txt` |
-| `{CODE_CONVENTIONS}` | `CLAUDE.md` | Style and naming rules, commit format | `Type hints everywhere.` |
-| `{PROJECT_LAYOUT}` | `CLAUDE.md` | Project-specific components (logical map) | `` `src/` – source `` |
-| Purpose, users, principles, non-goals, boundary | `docs/product.md` | What the product is and is not | See inline guidance |
-| `{COMPONENT_*}`, `{MAIN_FLOW}` | `.context/blueprint.md` | Components and the main data flow | See inline guidance |
+| Placeholder                                     | File                                                    | Purpose                                   | Example                                                                                            |
+| ----------------------------------------------- | ------------------------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `{PROJECT_NAME}`                                | `CLAUDE.md`, `docs/product.md`, `.context/blueprint.md` | Project name in headings                  | `payment-service`                                                                                  |
+| `{COMMUNICATION_LANGUAGE}`                      | `CLAUDE.md`                                             | Language Claude uses in chat              | `English`                                                                                          |
+| `{CONTEXT_LANGUAGE}`                            | `CLAUDE.md`                                             | Language of `.context/` and `docs/`       | `Russian`                                                                                          |
+| `{CODE_COMMENTS_LANGUAGE}`                      | `CLAUDE.md`                                             | Language for code comments                | `English`                                                                                          |
+| `{PROJECT_DESCRIPTION}`                         | `CLAUDE.md`                                             | One sentence: what the product is         | `REST API for task tracking.`                                                                      |
+| `{REPO_URL}`                                    | `CLAUDE.md`                                             | Repository URL                            | `https://github.com/org/payment-service`                                                           |
+| `{LAYER_*}` / `{TECH_*}`                        | `CLAUDE.md`                                             | Stack table rows                          | `Backend` / `FastAPI`                                                                              |
+| `{ARCHITECTURE_RULES}`                          | `CLAUDE.md`                                             | Key constraints Claude must follow        | `Business logic not in routers.`                                                                   |
+| `{STATE_STORAGE}`                               | `CLAUDE.md`                                             | Where application state lives             | `Redis`                                                                                            |
+| `{RUNTIME_SETUP}`                               | `CLAUDE.md`                                             | Dev commands: install, run, test          | `uv sync` / `uv run pytest`; no `pyproject.toml`: `uv venv` / `uv pip install -r requirements.txt` |
+| `{CODE_CONVENTIONS}`                            | `CLAUDE.md`                                             | Style and naming rules, commit format     | `Type hints everywhere.`                                                                           |
+| `{PROJECT_LAYOUT}`                              | `CLAUDE.md`                                             | Project-specific components (logical map) | `` `src/` – source ``                                                                              |
+| Purpose, users, principles, non-goals, boundary | `docs/product.md`                                       | What the product is and is not            | See inline guidance                                                                                |
+| `{COMPONENT_*}`, `{MAIN_FLOW}`                  | `.context/blueprint.md`                                 | Components and the main data flow         | See inline guidance                                                                                |
 
 Also worth setting up early:
 
@@ -48,28 +48,28 @@ Also worth setting up early:
 Type `/command` in the Claude Code prompt. Skills that change git state or decisions
 run only when you type them; the rest Claude may also start on a matching request.
 
-| Command | Arguments | What happens |
-| --- | --- | --- |
-| `/task` | `[title]` or `reject <slug> <reason>` | Add a task card to `.context/tasks/`, or reject one with a reason |
-| `/next` | `[head N]` or `[slug]` | Suggest the next task card and open it for discussion |
-| `/roadmap` | `[note]` | Show all cards by milestone with order and dependencies, groom the queue |
-| `/architect` | `[topic]` | Discuss architecture → write the plan into the task card |
-| `/check-plan` | `[slug]` | A fresh agent rechecks the plan of a card; Claude verifies each finding |
-| `/record` | `[decision]` | Record an ADR in `docs/decisions/` – only you start it |
-| `/dev` | `[note]` | Implement the plan of the current card on its branch |
-| `/lead` | `[request]` or `[slug]` | From your words to a pull request: card, acceptance script, second opinion, your «yes», runner, review |
-| `/go` | `[task]` or `next N` | After the discussion: plan, `/check-plan`, code, polish, verify with `/code-review`, commit, close – without stops |
-| `/polish` | `[path]`, `--staged` or `--all` | Clean up generated code – built-in `simplify` + rules from `.claude/rules/` |
-| `/commit` | `[--force] [what to include]` | Show diff → wait for confirmation (`--force` – no wait) → commit |
-| `/close` | `[--force]` | Delete the card, then merge the branch, or open a pull request and finish after its merge |
-| `/report` |  | Write `.context/status.md` (not committed) |
-| `/sync` |  | Compare code with documentation, suggest edits |
-| `/summary` | `[note]` | After a task or release: report, sync, commit, close – without stops |
-| `/retro` |  | Metrics of the period on one screen: commits without code, cards, actions of the last retro, runner runs → task cards |
-| `/run-script` | `[step]` | Write `run/run_<os>.sh` for a step on another machine: preflight, checks with expected values, logs; you run it, Claude reads the log |
-| `/rehearsal` | `[release]` | Rollout rehearsal on the dev stand: production state → base → runbook files → regression → all `run/checks/` → rollback |
-| `/organize` |  | Discuss and edit the workflow itself: `CLAUDE.md`, `.claude/rules/project-workflow.md` |
-| `/writing-style` |  | Russian prose style – only when you ask for it |
+| Command          | Arguments                             | What happens                                                                                                                          |
+| ---------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `/task`          | `[title]` or `reject <slug> <reason>` | Add a task card to `.context/tasks/`, or reject one with a reason                                                                     |
+| `/next`          | `[head N]` or `[slug]`                | Suggest the next task card and open it for discussion                                                                                 |
+| `/roadmap`       | `[note]`                              | Show all cards by milestone with order and dependencies, groom the queue                                                              |
+| `/architect`     | `[topic]`                             | Discuss architecture → write the plan into the task card                                                                              |
+| `/check-plan`    | `[slug]`                              | A fresh agent rechecks the plan of a card; Claude verifies each finding                                                               |
+| `/record`        | `[decision]`                          | Record an ADR in `docs/decisions/` – only you start it                                                                                |
+| `/dev`           | `[note]`                              | Implement the plan of the current card on its branch                                                                                  |
+| `/lead`          | `[request]` or `[slug]`               | From your words to a pull request: card, acceptance script, second opinion, your «yes», runner, review                                |
+| `/go`            | `[task]` or `next N`                  | After the discussion: plan, `/check-plan`, code, polish, verify with `/code-review`, commit, close – without stops                    |
+| `/polish`        | `[path]`, `--staged` or `--all`       | Clean up generated code – built-in `simplify` + rules from `.claude/rules/`                                                           |
+| `/commit`        | `[--force] [what to include]`         | Show diff → wait for confirmation (`--force` – no wait) → commit                                                                      |
+| `/close`         | `[--force]`                           | Delete the card, then merge the branch, or open a pull request and finish after its merge                                             |
+| `/report`        |                                       | Write `.context/status.md` (not committed)                                                                                            |
+| `/sync`          |                                       | Compare code with documentation, suggest edits                                                                                        |
+| `/summary`       | `[note]`                              | After a task or release: report, sync, commit, close – without stops                                                                  |
+| `/retro`         |                                       | Metrics of the period on one screen: commits without code, cards, actions of the last retro, runner runs → task cards                 |
+| `/run-script`    | `[step]`                              | Write `run/run_<os>.sh` for a step on another machine: preflight, checks with expected values, logs; you run it, Claude reads the log |
+| `/rehearsal`     | `[release]`                           | Rollout rehearsal on the dev stand: production state → base → runbook files → regression → all `run/checks/` → rollback               |
+| `/organize`      |                                       | Discuss and edit the workflow itself: `CLAUDE.md`, `.claude/rules/project-workflow.md`                                                |
+| `/writing-style` |                                       | Russian prose style – only when you ask for it                                                                                        |
 
 Helper script:
 
@@ -141,14 +141,14 @@ The acceptance outlives the task. After the review `/lead` turns the checks of
 on a running application, and pushes them to the same pull request. The project
 check runs the tests on every task; a rehearsal runs all of `run/checks/`.
 
-| Status | Meaning |
-| --- | --- |
-| `finished` | The task is done and the checks pass |
-| `check-failed` | The agent finished, but a check fails |
-| `stopped` | The agent or you stopped the run |
-| `timeout` | No result within `RUNNER_TIMEOUT` minutes |
-| `limit` | The subscription limit is used up |
-| `error` | The run could not start or deliver, see `reason` |
+| Status         | Meaning                                          |
+| -------------- | ------------------------------------------------ |
+| `finished`     | The task is done and the checks pass             |
+| `check-failed` | The agent finished, but a check fails            |
+| `stopped`      | The agent or you stopped the run                 |
+| `timeout`      | No result within `RUNNER_TIMEOUT` minutes        |
+| `limit`        | The subscription limit is used up                |
+| `error`        | The run could not start or deliver, see `reason` |
 
 Logs are in `~/.cache/workflow-runner/`. After a failure the sandbox stays there too.
 
@@ -158,10 +158,10 @@ The run uses your Claude subscription and refuses to start with `ANTHROPIC_API_K
 
 `RUNNER_ISOLATION` in `.claude/workflow.conf` sets where the agent and the checks run.
 
-| Value | Where |
-| --- | --- |
-| `none` | A separate clone, as your user: the agent sees your files, keys and logins |
-| `docker` | Containers that see only the clones of the run |
+| Value    | Where                                                                      |
+| -------- | -------------------------------------------------------------------------- |
+| `none`   | A separate clone, as your user: the agent sees your files, keys and logins |
+| `docker` | Containers that see only the clones of the run                             |
 
 With `docker` your home directory, SSH keys, `gh` login, Docker socket and environment
 variables stay outside. Files of the container belong to your user. Access to Docker
@@ -200,10 +200,10 @@ On a timeout or a stop signal the runner removes its containers.
 `RUNNER_NETWORK` in `.claude/workflow.conf` sets where containers of the run may
 connect. It works with `RUNNER_ISOLATION=docker`.
 
-| Value | Network |
-| --- | --- |
+| Value       | Network                                                           |
+| ----------- | ----------------------------------------------------------------- |
 | `allowlist` | Default. Only the hosts of the list, through the proxy of the run |
-| `open` | Any address, as on the server |
+| `open`      | Any address, as on the server                                     |
 
 With `allowlist` each run gets its own internal Docker network
 `workflow-runner-<run>` without a way out. The only way out is the proxy of the run:
@@ -371,34 +371,34 @@ reads the install manifest `.claude/workflow-template/manifest`.
 
 Format: `type: description`, trailer `Task: <slug>` on implementation commits.
 
-| Type | When |
-| --- | --- |
-| `feat:` | new functional code |
-| `fix:` | bug fix |
-| `docs:` | documentation only |
-| `refactor:` | refactoring without behavior change |
-| `test:` | tests |
-| `chore:` | infrastructure, configuration, dependencies |
+| Type        | When                                        |
+| ----------- | ------------------------------------------- |
+| `feat:`     | new functional code                         |
+| `fix:`      | bug fix                                     |
+| `docs:`     | documentation only                          |
+| `refactor:` | refactoring without behavior change         |
+| `test:`     | tests                                       |
+| `chore:`    | infrastructure, configuration, dependencies |
 
 ## Project documentation
 
 Paths for the `project` profile. Devmeta profiles move or drop some of them – see
 Profiles below and `.claude/workflow.conf`.
 
-| File | Purpose |
-| --- | --- |
-| `CLAUDE.md` | Instructions for Claude |
-| `docs/product.md` | What the product is: purpose, users, non-goals, boundary – yours to edit |
-| `docs/decisions/` | ADRs, one file each; `README.md` is a generated index |
-| `.context/blueprint.md` | How the system is built |
-| `.context/tasks/` | Task cards; the plan of a task lives in its card |
-| `.context/status.md` | Implementation snapshot, generated, not committed |
-| `.context/discussions/` | Discussions between people |
-| `.context/history/retros/` | Retrospectives |
-| `.context/notes/` | Your private notes – not committed |
-| `.claude/workflow.conf` | Profile, branch model, merge mode, hosting, paths |
-| `.claude/rules/` | Workflow, text and project rules; your workflow additions – `project-workflow.md` |
-| `.claude/workflow-template/` | Install manifest for the update – do not edit |
+| File                         | Purpose                                                                           |
+| ---------------------------- | --------------------------------------------------------------------------------- |
+| `CLAUDE.md`                  | Instructions for Claude                                                           |
+| `docs/product.md`            | What the product is: purpose, users, non-goals, boundary – yours to edit          |
+| `docs/decisions/`            | ADRs, one file each; `README.md` is a generated index                             |
+| `.context/blueprint.md`      | How the system is built                                                           |
+| `.context/tasks/`            | Task cards; the plan of a task lives in its card                                  |
+| `.context/status.md`         | Implementation snapshot, generated, not committed                                 |
+| `.context/discussions/`      | Discussions between people                                                        |
+| `.context/history/retros/`   | Retrospectives                                                                    |
+| `.context/notes/`            | Your private notes – not committed                                                |
+| `.claude/workflow.conf`      | Profile, branch model, merge mode, hosting, paths                                 |
+| `.claude/rules/`             | Workflow, text and project rules; your workflow additions – `project-workflow.md` |
+| `.claude/workflow-template/` | Install manifest for the update – do not edit                                     |
 
 ## Profiles
 

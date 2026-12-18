@@ -6,9 +6,9 @@ The template does not ship this file: it belongs to the project.
 
 ## Machines
 
-| Machine         | OS    | Script             | Who runs it | Claude Code reads the log  |
-| --------------- | ----- | ------------------ | ----------- | -------------------------- |
-| TODO: dev stand | Linux | `run/run_linux.sh` | owner       | TODO: path on a shared FS  |
+| Machine         | OS    | Script             | Who runs it | Claude Code reads the log |
+| --------------- | ----- | ------------------ | ----------- | ------------------------- |
+| TODO: dev stand | Linux | `run/run_linux.sh` | owner       | TODO: path on a shared FS |
 
 ## Dev stand
 
@@ -35,17 +35,17 @@ production.
 
 As of YYYY-MM-DD:
 
-| What          | Value                                                     |
-| ------------- | --------------------------------------------------------- |
-| Application   | TODO: image and version, schema revision                  |
-| Other services| TODO                                                      |
-| Configuration | TODO: which SQL files, in which order                     |
-| Schedules     | TODO: on and off on production                            |
+| What           | Value                                    |
+| -------------- | ---------------------------------------- |
+| Application    | TODO: image and version, schema revision |
+| Other services | TODO                                     |
+| Configuration  | TODO: which SQL files, in which order    |
+| Schedules      | TODO: on and off on production           |
 
 Known limitations recorded in ADRs – behaviour production has and accepts: TODO.
 
 ## Test cases and their path
 
-| Cases | Clients / data | Valid on |
-| ----- | -------------- | -------- |
+| Cases | Clients / data | Valid on                                                                                                    |
+| ----- | -------------- | ----------------------------------------------------------------------------------------------------------- |
 | TODO  | TODO           | TODO: which production path; cases of an older path give errors that are known limitations, not regressions |

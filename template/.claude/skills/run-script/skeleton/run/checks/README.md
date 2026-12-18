@@ -10,9 +10,9 @@ rollback run after it. The run fails at the end.
 
 ## List
 
-| File              | What it checks                     | Since |
-| ----------------- | ---------------------------------- | ----- |
-| `10_example.sh`   | example – replace with a real check | next  |
+| File            | What it checks                      | Since |
+| --------------- | ----------------------------------- | ----- |
+| `10_example.sh` | example – replace with a real check | next  |
 
 `next` – the behaviour is not on production yet. After the release gets its number,
 `next` is replaced with it.

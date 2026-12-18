@@ -6,19 +6,19 @@ Branch model and merge mode are settings in `.claude/workflow.conf`:
 
 ## Branch model
 
-| `BRANCH_MODEL` | Branches | Task branch goes to | Release |
-| --- | --- | --- | --- |
-| `trunk` | `main`, `feature/<slug>` | `main` | every merge into `main` |
-| `dev` | `main`, `dev`, `feature/<slug>`, `hotfix/<slug>` | `feature/*` → `dev`, `hotfix/*` → `main` | the owner merges `dev` → `main` manually |
+| `BRANCH_MODEL` | Branches                                         | Task branch goes to                      | Release                                  |
+| -------------- | ------------------------------------------------ | ---------------------------------------- | ---------------------------------------- |
+| `trunk`        | `main`, `feature/<slug>`                         | `main`                                   | every merge into `main`                  |
+| `dev`          | `main`, `dev`, `feature/<slug>`, `hotfix/<slug>` | `feature/*` → `dev`, `hotfix/*` → `main` | the owner merges `dev` → `main` manually |
 
 ## Integration branch
 
 Task branches start from the integration branch and go back into it:
 
-| Case | Integration branch |
-| --- | --- |
-| `BRANCH_MODEL=trunk` | `main` |
-| `BRANCH_MODEL=dev` | `dev` (`hotfix/*`: `main`) |
+| Case                   | Integration branch                                    |
+| ---------------------- | ----------------------------------------------------- |
+| `BRANCH_MODEL=trunk`   | `main`                                                |
+| `BRANCH_MODEL=dev`     | `dev` (`hotfix/*`: `main`)                            |
 | `PROFILE=contribution` | `upstream/<UPSTREAM_BRANCH>` – fetch before branching |
 
 In `MERGE_MODE=pr` use the remote state: branch from and rebase onto

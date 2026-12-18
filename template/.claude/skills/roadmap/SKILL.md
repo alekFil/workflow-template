@@ -103,16 +103,16 @@ After the map – a list of proposals, each with its consequence, not with inter
 mechanics: what the owner and the users get, what happens to the volume of work,
 which other cards it touches. Kinds:
 
-| Kind | When |
-| --- | --- |
-| **Close** | obsolete, covered by another card, the decision was cancelled |
-| **Done** | the work is already merged, the card stayed |
-| **Merge** | two cards about one thing |
-| **Split** | the card pulls more than one task, or a waiting card holds work |
-| **Reorder** | `priority` differs from the real order |
-| **Milestone** | put the card into a milestone, move it, take it out |
-| **Link** | a dependency or a wait is not recorded: `depends`, `waits`, `blocks` |
-| **Compress** | the card is longer than ~30 lines without a plan |
+| Kind          | When                                                                 |
+| ------------- | -------------------------------------------------------------------- |
+| **Close**     | obsolete, covered by another card, the decision was cancelled        |
+| **Done**      | the work is already merged, the card stayed                          |
+| **Merge**     | two cards about one thing                                            |
+| **Split**     | the card pulls more than one task, or a waiting card holds work      |
+| **Reorder**   | `priority` differs from the real order                               |
+| **Milestone** | put the card into a milestone, move it, take it out                  |
+| **Link**      | a dependency or a wait is not recorded: `depends`, `waits`, `blocks` |
+| **Compress**  | the card is longer than ~30 lines without a plan                     |
 
 Disagree where the queue looks wrong – the owner asks for objections, not agreement.
 

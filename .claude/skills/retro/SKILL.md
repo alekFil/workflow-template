@@ -52,7 +52,8 @@ card.
   `run/logs/run_linux-*.log` that ran `checks_run`.
 
 **Runner runs.** Results lie in
-`~/.cache/workflow-runner/<name of the repository root>-*/<slug>-<stamp>-<pid>/result.json`
+`~/.cache/workflow-runner/<name of the repository
+root>-*/<slug>-<stamp>-<pid>/result.json`
 (`XDG_CACHE_HOME` replaces `~/.cache`). Take the runs whose stamp falls into the
 period.
 
