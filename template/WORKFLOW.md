@@ -290,6 +290,46 @@ ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 ```
 
+## Leader on a server
+
+A leader is a Claude Code session of one project that runs on a server and works
+through `/lead` and the Runner. You talk to it from the Claude app with Remote Control.
+Set `LEAD=auto` in `.claude/workflow.conf` of the project.
+
+Start a leader:
+
+```bash
+tmux new -s <project> -c ~/projects/<project>
+claude
+```
+
+In the session, run `/rename <project>`, then `/remote-control`. The session appears
+in the Claude app under the project name.
+
+How the leader works:
+
+- The Runner runs in the background; the leader answers you meanwhile. While the Runner
+  runs its checks, the leader runs no tests of its own: a loaded server breaks tests
+  that measure time.
+- Tasks you approve as a batch go into one merge request at the end. Documents and
+  cards the leader writes along the way go into the same merge request.
+- When a task needs your decision, the leader marks the card `waits:`, takes the next
+  independent task and puts the question into its report. It does not stop the queue.
+- The leader tells your refusal from a refusal of the auto mode check.
+
+Several projects on one server share its CPU and the subscription limit. Start Runners
+of different projects one at a time when their tests are heavy.
+
+The text after `❯` on a leader screen may be a suggestion of Claude Code, not your
+input. Only what you sent counts.
+
+One more session can act as a global leader of several projects: it reads leader
+screens (`tmux capture-pane -p -t <project>`), leader transcripts and Runner results
+(`~/.cache/workflow-runner/`). It sends a message to a leader only when you ask.
+
+Stop a leader: check that no Runner of the project runs, type `/exit` in the session,
+then `tmux kill-session -t <project>`.
+
 ## Dev stand and rollout
 
 Claude does not run the stand or the production host itself. `/run-script` writes

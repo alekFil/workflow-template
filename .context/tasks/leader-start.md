@@ -12,5 +12,6 @@ depends: leader-pilot
 Одна команда запускает лидера проекта или находит уже запущенного: сессия `tmux` по
 имени проекта, Claude Code с Remote Control. Например `workflow.sh leader`.
 
-Состав команды определяет пилот `leader-pilot`. Если пилот покажет, что хватает
-раздела в `WORKFLOW.md`, карточка отклоняется.
+Пилот `leader-pilot` показал: запуск вручную – 4 шага (`tmux new`, `claude`,
+`/rename` и `/remote-control`), раздел «Leader on a server» в `WORKFLOW.md`. Команда
+собирает их в один шаг и находит уже запущенного лидера.
