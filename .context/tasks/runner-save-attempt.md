@@ -26,7 +26,7 @@ milestone: factory-remote
    ее diff и находки.
 4. `/lead`: лидер не коммитит в песочнице runner сам и не обходит хуки.
 
-Связано: `no-skip-for-time` (ранние коммиты), `accept-script-markers` (калибровка на
+Связано: `no-skip-for-time` (ранние коммиты), `lead-accept-rules` (калибровка на
 прошлой попытке), `runner-shared-state`.
 
 Готово, когда прогон, прерванный таймаутом, оставляет ветку `attempt/*` с коммитом,
