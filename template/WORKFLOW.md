@@ -79,7 +79,7 @@ Helper script:
 .claude/scripts/workflow.sh done        # closed tasks from git history
 .claude/scripts/workflow.sh adr-index   # regenerate docs/decisions/README.md
 .claude/scripts/workflow.sh bootstrap   # devmeta: clone code/, install the leak guard
-.claude/scripts/workflow.sh finish-merge <branch> <target>   # after a merge: update target, delete branch and attempts
+.claude/scripts/workflow.sh finish-merge <branch> <target>   # after a merge: update target, delete branch, attempts, task branches of a batch
 .claude/scripts/workflow.sh update [--yes]   # update the workflow files from the template
 ```
 
@@ -112,7 +112,7 @@ Claude never pushes `main`, `dev` or tags and never merges `dev` → `main`.
 
 The runner does one task card without you: it runs `/go` in a sandbox, checks the
 result and brings back the branch `feature/<slug>`. With `MERGE_MODE=pr` it also opens
-a pull request. It never merges.
+a pull request, unless `--no-pr` is given. It never merges.
 
 ```bash
 python3 .claude/scripts/runner.py <slug>
@@ -198,6 +198,25 @@ python3 .claude/scripts/runner.py session-tab-copies --base feature/session-tabs
   the working copy.
 - The runner does not change or push the base branch.
 
+### Without a pull request
+
+`--no-pr` pushes the task branch to `origin` with `MERGE_MODE=pr`, but opens no pull
+request. `/lead` uses it for a batch: each task of the batch starts from the branch of
+the previous one, and one pull request of the batch branch comes at the end.
+
+```bash
+python3 .claude/scripts/runner.py session-tab-copies --base feature/session-tabs --no-pr
+```
+
+- GitLab gets the push without the options `merge_request.*`; `gh pr create` does not
+  run.
+- `pull_request` and `next` of the result are `null`; `no_pr` is `true`. The pull
+  request of the batch branch finishes the task: after its merge
+  `workflow.sh finish-merge <batch-branch> <target>` deletes the branches of the
+  tasks of the batch, here and on `origin`, when the batch branch holds them.
+- The key works with `--base` and with `--accept-only`.
+- With `MERGE_MODE=local` the runner pushes nothing, and the key changes nothing.
+
 ### Acceptance only
 
 After `check-failed` the sandbox of the run stays. When the code of the agent is right
@@ -236,7 +255,8 @@ A run of the agent that delivers nothing keeps the work of the agent in a local 
   attempt does not change. The runner does not push the branch.
 - The attempts live while the task is open. When the task closes, `/close` deletes
   the local branches `attempt/<slug>-<n>` of its slug: after the local merge, or by
-  `workflow.sh finish-merge` after the merge of the pull request. Attempts of other
+  `workflow.sh finish-merge` after the merge of the pull request. For a batch branch
+  `finish-merge` takes the slugs of all its `Closes-Task:` lines. Attempts of other
   tasks stay, also of a slug that starts with this one: `attempt/<slug>-bar-1`.
 - The commit runs your hooks: `core.hooksPath` or `.git/hooks` of your repository.
   The hooks, settings and attributes the agent left in the sandbox do not run. With

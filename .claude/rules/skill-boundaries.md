@@ -32,6 +32,6 @@ owner starts them.
 - **`/lead`** – with `LEAD=auto` the owner may ask in plain words, so Claude may
   start it; with `LEAD=manual` only the owner starts it. It starts
   the runner, commits and runs `/close` only after the owner's explicit «yes» to that
-  task. The «yes» covers one task.
+  task. The «yes» covers one task, or the tasks of a batch the owner named in it.
 
 Enforcement is soft: the rule lives in skill text and model discipline.
