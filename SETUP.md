@@ -20,6 +20,11 @@ If Claude Code is not yet installed:
 3. Authorize – run `claude` and follow the instructions
 4. Verify: `claude --version`
 
+### Git
+
+The runner (`.claude/scripts/runner.py`) needs git 2.41 or newer: it stops with
+`error` on an older git. Check: `git --version`.
+
 ---
 
 ## Install via curl
