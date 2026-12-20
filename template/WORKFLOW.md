@@ -166,6 +166,31 @@ python3 .claude/scripts/runner.py session-tab-copies --base feature/session-tabs
   the working copy.
 - The runner does not change or push the base branch.
 
+### Acceptance only
+
+After `check-failed` the sandbox of the run stays. When the code of the agent is right
+and the acceptance script is wrong, fix the script and check the same branch again,
+without a new agent:
+
+```bash
+python3 .claude/scripts/runner.py <slug> --accept-only
+```
+
+- The runner takes the finished task branch from the sandbox of the last run of the
+  task: a run of the agent or an earlier `--accept-only` run. No sandbox, or the task
+  in it is not closed – `error`.
+- The checks before run on the base of that run of the agent, not on the current
+  integration branch: the commit `base_commit` of its `result.json`. A script that
+  passes there is refused, as in a normal run. `base` names the same base; `--base`
+  is not accepted with `--accept-only`. A run without `base_commit` (an older runner)
+  needs a new run of the agent.
+- The checks after run on the last commit of the task branch. The runner adds no
+  commits and does not start or log in `claude`.
+- When the checks pass, the delivery is the same as in a normal run. The copy of the
+  script lies next to `result.json`, the sandbox of the earlier run is removed. On
+  `check-failed` the sandbox stays for the next fix.
+- `mode` in the result: `agent` for a normal run, `accept-only` for this one.
+
 The acceptance outlives the task. After the review `/lead` turns the checks of
 `accept.sh` into tests of the project, or into files of `run/checks/` for behaviour
 on a running application, and pushes them to the same pull request. The project
