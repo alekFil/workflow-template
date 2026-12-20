@@ -87,6 +87,9 @@ ROOT = Path(__file__).resolve().parents[2]
 CONF = ".claude/workflow.conf"
 NO_OBJECT = "0" * 40
 NETWORK_TIMEOUT = 120
+# The first git with GIT_ATTR_SOURCE: it keeps the attributes of the agent's tree
+# away from the host.
+MIN_GIT = (2, 41)
 STOP_GRACE = 10
 POLL = 0.5
 # SIGHUP: a closed terminal must not leave the agent running.
@@ -357,6 +360,30 @@ def git(*args, cwd=ROOT, timeout=NETWORK_TIMEOUT, env=None):
     if done.code != 0:
         raise RunError(f"git {args[0]} failed: {done.err.strip()[-500:]}")
     return done.out.strip()
+
+
+def git_version(text):
+    """(major, minor) of the output of `git version`, or None."""
+    found = re.match(r"git version (\d+)\.(\d+)", text.strip())
+    return (int(found[1]), int(found[2])) if found else None
+
+
+def check_git():
+    """The git of the host must know GIT_ATTR_SOURCE: older ones ignore it silently."""
+    if not shutil.which("git"):
+        raise RunError("git is not installed")
+    done = run(["git", "version"], ROOT, NETWORK_TIMEOUT)
+    if done.code is None:
+        raise RunError(f"git version did not answer in {NETWORK_TIMEOUT:g} s")
+    text = done.out.strip()
+    version = git_version(text) if done.code == 0 else None
+    if version is None:
+        output = (text or done.err.strip())[:200]
+        raise RunError(f"cannot read the version of git from {output!r}: the runner needs "
+                       f"git {MIN_GIT[0]}.{MIN_GIT[1]} or newer")
+    if version < MIN_GIT:
+        raise RunError(f"the runner needs git {MIN_GIT[0]}.{MIN_GIT[1]} or newer, "
+                       f"found {text!r}")
 
 
 def rev(ref, cwd=ROOT):
@@ -1970,6 +1997,7 @@ class Runner:
         return False
 
     def execute(self):
+        check_git()
         self.lock()
         self.load_settings()
         if self.accept_only:
