@@ -125,6 +125,17 @@ git -C <CODE_DIR> merge --ff-only <branch>
 git -C <CODE_DIR> branch -d <branch>
 ```
 
+Then delete the attempt branches of the task: the runner keeps the work of a failed
+run in `attempt/<slug>-<n>` (`template/WORKFLOW.md`, «Attempt»). An attempt is never
+merged, so `-D`. Only names `attempt/<slug>-<number>` match: `attempt/<slug>-bar-1`
+belongs to another task and stays.
+
+```bash
+git -C <CODE_DIR> for-each-ref --format='%(refname)' refs/heads/attempt/ |
+  sed 's|^refs/heads/||' | grep -E '^attempt/<slug>-[0-9]+$' |
+  while read -r name; do git -C <CODE_DIR> branch -D "$name"; done
+```
+
 **`MERGE_MODE=pr`:** push only the task branch, never `main` or `dev`, and open a
 pull request. People merge it on the hosting.
 
@@ -172,6 +183,7 @@ gh pr create --base <target> --head <branch> --title "<title>" --body "<summary>
 Task closed: <slug>
   Code: <branch> → <target> (merged locally | pull request <url>)
   Card: deleted, Closes-Task commit <hash>
+  Attempts: <deleted attempt branches, "none", or "after the merge" in MERGE_MODE=pr>
   ADR candidates: <list or "none"> – record with /record if needed
 ```
 
@@ -211,12 +223,16 @@ pushed ahead of the remote; otherwise report the two commands to the owner.
 ```
 
 The command checks the merge again, updates the local target by fast-forward and
-deletes the local task branch. If another branch is checked out, it stays checked out.
+deletes the local task branch and the attempt branches `attempt/<slug>-<n>` of the
+task. The slug comes from the `Closes-Task:` line of the branch, otherwise from the
+branch name. If another branch is checked out, it stays checked out. An attempt that
+git keeps (checked out in a worktree) is named in the output as kept.
 If the command refuses (uncommitted changes, commits in the local target that are not
 on the remote) – report its output and stop. Never reset the target.
 
 ```text
 Merged: <branch> → <target>, local branch deleted.
+  Attempts: <deleted attempt branches or "none">
 ```
 
 ## Constraints
