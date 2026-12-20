@@ -15,6 +15,7 @@
 #                           wait until the branch is MERGED or CLOSED
 #   workflow.sh finish-merge <branch> <target>
 #                           after the merge: update <target>, delete the local branch
+#                           and the attempt branches attempt/<slug>-<n> of its task
 #   workflow.sh update [--yes]
 #                           update the workflow files from the template: runs
 #                           install.sh of main (WT_REF, WT_SOURCE as for install.sh)
@@ -360,14 +361,60 @@ watch_merge() {
     done
 }
 
+# Print the "Closes-Task:" values of the commits that git log selects with the
+# arguments, one per line.
+closes_task() {
+    git -C "$CODE_DIR" log --format='%x1e%n%B' "$@" | awk '
+        index($0, "Closes-Task:") == 1 {
+            v = substr($0, length("Closes-Task:") + 1)
+            sub(/^[ \t]+/, "", v)
+            sub(/[ \t\r]+$/, "", v)
+            if (v ~ /^[a-z0-9-]+$/) print v
+        }'
+}
+
+# Print the local attempt branches attempt/<slug>-<n> of the task of a branch. The
+# slug comes from "Closes-Task:" in the commits of the branch that the local target
+# lacks. When the local target already holds the branch (pulled before), its newest
+# earlier value without the branch from the reflog stands in. Without such a value or
+# such lines the slug is the last part of the branch name: a guess never reaches into
+# the history of the target, where other tasks are.
+task_attempts() {
+    local branch="refs/heads/$1" target="refs/heads/$2" base="" sha slugs="" slug ref
+    if git -C "$CODE_DIR" show-ref --verify --quiet "$target"; then
+        for sha in $(git -C "$CODE_DIR" rev-parse "$target") \
+            $(git -C "$CODE_DIR" reflog show --format=%H -n 100 "$target" 2>/dev/null || true); do
+            git -C "$CODE_DIR" cat-file -e "$sha^{commit}" 2>/dev/null || continue
+            if ! git -C "$CODE_DIR" merge-base --is-ancestor "$branch" "$sha"; then
+                base="$sha"
+                break
+            fi
+        done
+    fi
+    [ -n "$base" ] && slugs=$(closes_task "$branch" --not "$base")
+    if [ -z "$slugs" ] && [[ "${1##*/}" =~ ^[a-z0-9-]+$ ]]; then
+        slugs="${1##*/}"
+    fi
+    for ref in $(git -C "$CODE_DIR" for-each-ref --format='%(refname)' refs/heads/attempt/); do
+        for slug in $slugs; do
+            if [[ "$ref" =~ ^refs/heads/attempt/${slug}-[0-9]+$ ]]; then
+                echo "${ref#refs/heads/}"
+                break
+            fi
+        done
+    done
+}
+
 finish_merge() {
-    local branch="$1" target="$2" state current remote
+    local branch="$1" target="$2" state current remote attempts name deleted="" kept=""
     remote=$(target_remote)
     state=$(merge_state "$branch" "$target") || { echo "The remote does not answer – try again later."; return 1; }
     if [ "$state" != "MERGED" ]; then
         echo "$branch is $state, not MERGED – nothing is changed."
         return 1
     fi
+    # Before the target moves: the local target tells the commits of the task.
+    attempts=$(task_attempts "$branch" "$target")
     current=$(git -C "$CODE_DIR" branch --show-current)
     if [ "$current" = "$branch" ]; then
         if ! git -C "$CODE_DIR" diff --quiet HEAD; then
@@ -385,8 +432,24 @@ finish_merge() {
     fi
     # -D: after a rebase merge the hashes differ; is_merged has proved the work is in.
     git -C "$CODE_DIR" branch -q -D "$branch"
+    # An attempt is never merged, so -D. One that git keeps (checked out in a worktree)
+    # does not stop the rest.
+    for name in $attempts; do
+        if git -C "$CODE_DIR" branch -q -D "$name" 2>/dev/null; then
+            deleted+="${deleted:+, }$name"
+        else
+            kept+="${kept:+, }$name"
+        fi
+    done
     git -C "$CODE_DIR" fetch -q --prune origin || true
     echo "$target updated to $(git -C "$CODE_DIR" rev-parse --short "$target"), local branch $branch deleted."
+    if [ -n "$deleted" ]; then
+        echo "Attempt branches deleted: $deleted."
+    fi
+    if [ -n "$kept" ]; then
+        echo "Attempt branches kept: $kept."
+    fi
+    return 0
 }
 
 update() {

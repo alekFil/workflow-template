@@ -79,7 +79,7 @@ Helper script:
 .claude/scripts/workflow.sh done        # closed tasks from git history
 .claude/scripts/workflow.sh adr-index   # regenerate docs/decisions/README.md
 .claude/scripts/workflow.sh bootstrap   # devmeta: clone code/, install the leak guard
-.claude/scripts/workflow.sh finish-merge <branch> <target>   # after a merge: update target, delete branch
+.claude/scripts/workflow.sh finish-merge <branch> <target>   # after a merge: update target, delete branch and attempts
 .claude/scripts/workflow.sh update [--yes]   # update the workflow files from the template
 ```
 
@@ -234,6 +234,10 @@ A run of the agent that delivers nothing keeps the work of the agent in a local 
   `.gitignore` stay out. No work – no branch.
 - `<n>` is the next free number among the local branches `attempt/<slug>-*`. An older
   attempt does not change. The runner does not push the branch.
+- The attempts live while the task is open. When the task closes, `/close` deletes
+  the local branches `attempt/<slug>-<n>` of its slug: after the local merge, or by
+  `workflow.sh finish-merge` after the merge of the pull request. Attempts of other
+  tasks stay, also of a slug that starts with this one: `attempt/<slug>-bar-1`.
 - The commit runs your hooks: `core.hooksPath` or `.git/hooks` of your repository.
   The hooks, settings and attributes the agent left in the sandbox do not run. With
   `docker` your hooks run in a container of the run, as the checks do. The author is
