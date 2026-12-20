@@ -6,6 +6,7 @@ With WT_DOCKER_TESTS=1 one more test runs real containers: it needs Docker and, 
 the first build of its image, the network.
 """
 import base64
+import hashlib
 import importlib.util
 import ipaddress
 import json
@@ -41,6 +42,14 @@ ACCEPT_TEXT = "grep -q hello greeting.txt\n"
 # A script with a mistake: it fails on the right greeting.
 WRONG_ACCEPT = "grep -q hullo greeting.txt\n"
 BASE = "feature/base"
+MARK = f".context/tasks/{SLUG}.accept.ok"
+# A script with check lines: the greeting must appear, the README must stay.
+MARKED_ACCEPT = """\
+if grep -q hello greeting.txt 2>/dev/null; then echo "OK [new] greeting"
+else echo "FAIL [new] greeting"; s=1; fi
+if grep -q demo README.md; then echo "OK [keep] readme"; else echo "FAIL [keep] readme"; s=1; fi
+exit ${s:-0}
+"""
 
 # Plays `claude`: does in the sandbox what /go and /close do, by FAKE_MODE.
 FAKE_CLAUDE = r'''#!/usr/bin/env python3
@@ -243,6 +252,12 @@ elif mode == "owner-edits":
     close()
     owner = pathlib.Path(os.environ["FAKE_OWNER"])
     (owner / card).write_text("edited by the owner\n")
+    result("done")
+elif mode == "owner-edits-accept":
+    work()
+    close()
+    owner = pathlib.Path(os.environ["FAKE_OWNER"])
+    (owner / f".context/tasks/{slug}.accept.sh").write_text("edited by the owner\n")
     result("done")
 elif mode == "owner-branches":
     work()
@@ -573,7 +588,9 @@ class RunnerTest(unittest.TestCase):
             f"HOSTING={hosting}\nCODE_DIR=.\nTASKS_DIR=.context/tasks\n"
             f"RUNNER_CHECK='{check}'\nRUNNER_TIMEOUT={timeout}\n{extra}"
         )
-        (self.repo / ".gitignore").write_text(".context/tasks/*.accept.sh\n")
+        (self.repo / ".gitignore").write_text(
+            ".context/tasks/*.accept.sh\n.context/tasks/*.accept.ok\n"
+        )
         (self.repo / ".context/tasks").mkdir(parents=True)
         (self.repo / "README.md").write_text("demo\n")
         if card == "commit":
@@ -588,10 +605,18 @@ class RunnerTest(unittest.TestCase):
         if card == "untracked":
             (self.repo / CARD).write_text(CARD_TEXT)
         if accept:
-            (self.repo / ACCEPT).write_text(ACCEPT_TEXT)
+            self.write_accept(ACCEPT_TEXT)
         # Unrelated work of the owner: the runner must not touch it.
         (self.repo / "README.md").write_text("demo, edited\n")
         (self.repo / "draft.txt").write_text("draft\n")
+
+    def write_accept(self, text, slug=SLUG):
+        """The acceptance script and its mark, as /lead leaves them after the second opinion."""
+        (self.repo / f".context/tasks/{slug}.accept.sh").write_text(text)
+        subprocess.run(
+            ["bash", ".claude/scripts/workflow.sh", "accept-ok", slug], cwd=self.repo,
+            env=self.env, check=True, capture_output=True,
+        )
 
     def owner_state(self):
         refs = self.git("for-each-ref", "--format=%(refname) %(objectname)", "refs/heads")
@@ -686,7 +711,7 @@ class RunnerTest(unittest.TestCase):
         """Undo a delivered task, so the runner can do it again."""
         self.git("push", "-q", "origin", "--delete", BRANCH)
         self.git("branch", "-q", "-D", BRANCH)
-        (self.repo / ACCEPT).write_text(ACCEPT_TEXT)
+        self.write_accept(ACCEPT_TEXT)
 
     def image_path(self, name):
         """The file of an image in the fake docker: image_file() there."""
@@ -774,7 +799,7 @@ class RunnerTest(unittest.TestCase):
                     self.assertEqual(
                         result["checks"],
                         [
-                            {"name": "task", "before": 2, "after": 0},
+                            {"name": "task", "before": 2, "after": 0, "failed": None},
                             {"name": "project", "before": 0, "after": 0},
                         ],
                     )
@@ -788,6 +813,7 @@ class RunnerTest(unittest.TestCase):
         self.assertFalse((folder / "work").exists() or (folder / "origin.git").exists())
         self.assertEqual((folder / "accept.sh").read_text(), ACCEPT_TEXT)
         self.assertFalse((self.repo / ACCEPT).exists())
+        self.assertFalse((self.repo / MARK).exists())
 
     def check_next(self, result, merge):
         """The command in "next" finishes the task after the merge."""
@@ -1060,14 +1086,145 @@ class RunnerTest(unittest.TestCase):
                 self.make_repo(**options)
                 self.assertEqual(len(self.run_runner()["checks"]), 1)
 
+    # --- Check lines and the mark of the script ---
+
+    def test_accept_ok_command(self):
+        self.make_repo(accept=False)
+        command = ["bash", ".claude/scripts/workflow.sh", "accept-ok", SLUG]
+        done = subprocess.run(command, cwd=self.repo, env=self.env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertFalse((self.repo / MARK).exists())
+        self.write_accept(ACCEPT_TEXT)
+        digest = hashlib.sha256(ACCEPT_TEXT.encode()).hexdigest()
+        self.assertEqual((self.repo / MARK).read_text().split()[0], digest)
+        self.assertEqual(self.git("status", "--porcelain", "--", MARK), "")
+        for slug in ("../x", "", "Bad"):
+            with self.subTest(slug=slug):
+                done = subprocess.run(command[:-1] + [slug], cwd=self.repo, env=self.env,
+                                      capture_output=True, text=True)
+                self.assertEqual(done.returncode, 2, done.stderr)
+
+    def assert_stopped_before_the_agent(self, expect, reason, args=()):
+        result = self.run_runner(expect=expect, reason=reason, args=args)
+        self.assertFalse((self.state / "started").exists(), "the agent was started")
+        return result
+
+    def test_unreviewed_script(self):
+        self.make_repo()
+        (self.repo / MARK).unlink()
+        result = self.assert_stopped_before_the_agent("accept-unreviewed", f"no {SLUG}.accept.ok")
+        self.assertIn(f"workflow.sh accept-ok {SLUG}", result["reason"])
+        self.assertIsNone(result["sandbox"])
+        self.write_accept(ACCEPT_TEXT)
+        (self.repo / ACCEPT).write_text("grep -q hello greeting.txt && true\n")
+        self.assert_stopped_before_the_agent("accept-unreviewed", "changed after")
+        (self.repo / MARK).write_text("")
+        self.assert_stopped_before_the_agent("accept-unreviewed", "changed after")
+        self.assertTrue((self.repo / ACCEPT).exists())
+        self.write_accept(ACCEPT_TEXT)
+        self.run_runner()
+
+    def test_unreviewed_script_accept_only(self):
+        self.make_repo()
+        sandbox = self.fail_by_the_script()["sandbox"]
+        (self.repo / ACCEPT).write_text("grep -q hello greeting.txt && true\n")
+        result = self.accept_only("accept-unreviewed", "changed after")
+        self.assertEqual(result["sandbox"], sandbox)
+        self.assertTrue(Path(sandbox, "work").is_dir())
+
+    def test_marked_script(self):
+        self.make_repo()
+        self.write_accept(MARKED_ACCEPT)
+        result = self.run_runner()
+        self.assertEqual(
+            result["checks"],
+            [
+                {
+                    "name": "task", "before": 1, "after": 0,
+                    "failed": {
+                        "before": {"new": ["greeting"], "keep": []},
+                        "after": {"new": [], "keep": []},
+                    },
+                },
+                {"name": "project", "before": 0, "after": 0},
+            ],
+        )
+        self.assertFalse((self.repo / ACCEPT).exists())
+        self.assertFalse((self.repo / MARK).exists())
+
+    def test_broken_marked_script(self):
+        cases = (
+            # A kept check fails on the base: a line on stderr counts too.
+            (MARKED_ACCEPT.replace("grep -q demo", "grep -q absent").replace(
+                'echo "FAIL [keep] readme"', 'echo "FAIL [keep] readme" >&2'),
+             "accept-broken", "[keep] lines fail before the run: readme"),
+            ('echo "OK [new] greeting"\necho "OK [keep] readme"\nexit 1\n',
+             "accept-broken", "no [new] line fails"),
+            ('echo "FAIL [new] greeting"\n', "accept-broken", "exits with 0"),
+            ('echo "FAIL [new] greeting"\nexit 127\n', "error", "cannot run (127)"),
+        )
+        for script, expect, reason in cases:
+            with self.subTest(reason=reason):
+                self.setUp()
+                self.make_repo()
+                self.write_accept(script)
+                result = self.assert_stopped_before_the_agent(expect, reason)
+                self.assertIsNone(result["sandbox"])
+                self.assertIsNone(result["checks"][0]["failed"]["after"])
+                self.assertTrue((self.repo / ACCEPT).exists())
+                self.assertTrue((self.repo / MARK).exists())
+
+    def test_marked_script_fails_after(self):
+        """Exit code 0 is not enough after the run: a FAIL line fails the check."""
+        self.make_repo()
+        self.write_accept(
+            'if grep -q hello greeting.txt 2>/dev/null; then echo "OK [new] greeting"\n'
+            'else echo "FAIL [new] greeting"; s=1; fi\n'
+            'if [ -e greeting.txt ]; then echo "FAIL [keep] no greeting file  "\n'
+            'else echo "OK [keep] no greeting file"; fi\n'
+            "exit ${s:-0}\n"
+        )
+        result = self.run_runner("", "check-failed", "task ([keep] no greeting file)")
+        task = result["checks"][0]
+        self.assertEqual(task["after"], 0)
+        self.assertEqual(task["failed"]["after"], {"new": [], "keep": ["no greeting file"]})
+        self.assertTrue((self.repo / ACCEPT).exists())
+        self.assertTrue((self.repo / MARK).exists())
+
+    def test_broken_marked_script_accept_only(self):
+        self.make_repo()
+        sandbox = self.fail_by_the_script()["sandbox"]
+        self.write_accept(MARKED_ACCEPT.replace("grep -q demo", "grep -q absent"))
+        result = self.accept_only("accept-broken", "readme")
+        self.assertEqual(result["sandbox"], sandbox)
+        self.write_accept(MARKED_ACCEPT)
+        self.assertEqual(self.accept_only()["checks"][0]["failed"]["after"],
+                         {"new": [], "keep": []})
+
+    def test_script_changed_during_the_run(self):
+        self.make_repo()
+        result = self.run_runner("owner-edits-accept")
+        self.assertEqual((self.repo / ACCEPT).read_text(), "edited by the owner\n")
+        self.assertTrue((self.repo / MARK).exists())
+        self.assertIn("changed during the run", result["notes"][0])
+
+    def test_read_marks(self):
+        read_marks = load_runner().read_marks
+        self.assertIsNone(read_marks("all good\nFAIL greeting\nFAIL [other] x\n"))
+        self.assertEqual(read_marks("OK [new] a\nOK [keep] b"), {"new": [], "keep": []})
+        self.assertEqual(
+            read_marks(" FAIL [new] indented\nFAIL [new]  text  \r\nFAIL [keep] b\nOK [new] c"),
+            {"new": ["text"], "keep": ["b"]},
+        )
+
     # --- Acceptance only ---
 
     def fail_by_the_script(self, args=(), **env):
         """A run of the agent with the right code that a wrong script fails; then the fix."""
-        (self.repo / ACCEPT).write_text(WRONG_ACCEPT)
+        self.write_accept(WRONG_ACCEPT)
         result = self.run_runner(expect="check-failed", reason="task", args=args, **env)
         (self.state / "started").unlink()
-        (self.repo / ACCEPT).write_text(ACCEPT_TEXT)
+        self.write_accept(ACCEPT_TEXT)
         return result
 
     def accept_only(self, expect="finished", reason=None, **env):
@@ -1100,7 +1257,7 @@ class RunnerTest(unittest.TestCase):
                 self.assertEqual(
                     result["checks"],
                     [
-                        {"name": "task", "before": 2, "after": 0},
+                        {"name": "task", "before": 2, "after": 0, "failed": None},
                         {"name": "project", "before": 0, "after": 0},
                     ],
                 )
@@ -1117,21 +1274,21 @@ class RunnerTest(unittest.TestCase):
                 self.check_next(result, merge)
                 # The merge took the folder of the cards away with the card.
                 (self.repo / ACCEPT).parent.mkdir(parents=True, exist_ok=True)
-                (self.repo / ACCEPT).write_text(ACCEPT_TEXT)
+                self.write_accept(ACCEPT_TEXT)
                 self.accept_only("error", "has delivered")
 
     def test_accept_only_fails_again(self):
         """check-failed keeps the sandbox: the next fix goes the same way."""
         self.make_repo()
         sandbox = self.fail_by_the_script()["sandbox"]
-        (self.repo / ACCEPT).write_text("grep -q hallo greeting.txt\n")
+        self.write_accept("grep -q hallo greeting.txt\n")
         again = self.accept_only("check-failed", "task")
         self.assertEqual(again["sandbox"], sandbox)
         self.assertTrue(Path(sandbox, "work").is_dir())
         self.assertTrue((self.repo / ACCEPT).exists())
         self.assertEqual(self.git("branch", "--list", BRANCH), "")
         self.assertFalse((self.state / "gh").exists())
-        (self.repo / ACCEPT).write_text(ACCEPT_TEXT)
+        self.write_accept(ACCEPT_TEXT)
         self.accept_only()
 
     def test_accept_only_takes_the_base_of_the_run(self):
@@ -1143,7 +1300,9 @@ class RunnerTest(unittest.TestCase):
         self.git("commit", "-q", "-m", "main moves on")
         self.git("push", "-q", "origin", "main")
         result = self.accept_only()
-        self.assertEqual(result["checks"][0], {"name": "task", "before": 2, "after": 0})
+        self.assertEqual(
+            result["checks"][0], {"name": "task", "before": 2, "after": 0, "failed": None}
+        )
         self.assertEqual(len(result["commits"]), 2)
 
     def test_accept_only_ignores_a_moved_base(self):
@@ -1154,7 +1313,9 @@ class RunnerTest(unittest.TestCase):
         self.git("update-ref", "refs/heads/main", self.git("rev-parse", BRANCH, cwd=origin),
                  cwd=origin)
         result = self.accept_only()
-        self.assertEqual(result["checks"][0], {"name": "task", "before": 2, "after": 0})
+        self.assertEqual(
+            result["checks"][0], {"name": "task", "before": 2, "after": 0, "failed": None}
+        )
 
     def test_accept_only_with_base(self):
         self.make_repo()
@@ -1184,7 +1345,7 @@ class RunnerTest(unittest.TestCase):
         self.setUp()
         self.make_repo()
         sandbox = self.fail_by_the_script()["sandbox"]
-        (self.repo / ACCEPT).write_text("true\n")
+        self.write_accept("true\n")
         self.assertEqual(self.accept_only("error", "proves nothing")["sandbox"], sandbox)
         self.assertTrue(Path(sandbox, "work").is_dir())
         (self.repo / ACCEPT).unlink()
@@ -1204,7 +1365,7 @@ class RunnerTest(unittest.TestCase):
         self.make_repo()
         sandbox = self.fail_by_the_script()["sandbox"]
         Path(sandbox, "work", "greeting.txt").write_text("HELLO\n")
-        (self.repo / ACCEPT).write_text("grep -q HELLO greeting.txt\n")
+        self.write_accept("grep -q HELLO greeting.txt\n")
         self.accept_only("error", "uncommitted")
         self.assertEqual(self.git("branch", "--list", BRANCH), "")
 
@@ -1226,7 +1387,7 @@ class RunnerTest(unittest.TestCase):
         self.git("add", other)
         self.git("commit", "-q", "-m", "docs: card other-task")
         self.git("push", "-q", "origin", "main")
-        (self.repo / ".context/tasks/other-task.accept.sh").write_text(WRONG_ACCEPT)
+        self.write_accept(WRONG_ACCEPT, "other-task")
         done = subprocess.run(
             [sys.executable, ".claude/scripts/runner.py", "other-task"], cwd=self.repo,
             env=self.env, capture_output=True, text=True, timeout=90,
@@ -1668,7 +1829,7 @@ class RunnerTest(unittest.TestCase):
                 network = "RUNNER_NETWORK=open\n" if mode == "open" else ""
                 self.make_repo(timeout="0.1" if mode == "hang" else "1",
                                extra=f"{DOCKER_CONF}RUNNER_IMAGE={image}\n{network}")
-                (self.repo / ACCEPT).write_text(PROBE_ACCEPT)
+                self.write_accept(PROBE_ACCEPT)
                 (self.repo / CARD).write_text(card + (f"mode: {mode}\n" if mode else ""))
                 reached.clear()
                 result = self.run_runner(expect="timeout" if mode == "hang" else "finished")
@@ -2010,7 +2171,7 @@ class RunnerTest(unittest.TestCase):
         self.assert_refused("RUNNER_CHECK does not pass")
         self.setUp()
         self.make_repo()
-        (self.repo / ACCEPT).write_text("true\n")
+        self.write_accept("true\n")
         self.assert_refused("proves nothing")
 
     def test_check_timeout(self):
