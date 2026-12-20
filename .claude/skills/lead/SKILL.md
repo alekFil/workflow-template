@@ -56,6 +56,13 @@ Tell the owner the chosen path in one sentence. The owner can change it.
    minutes; the script must pass on it. Otherwise skip it: a larger solution is the
    task itself. If the run ends with `check-failed`, follow «After `check-failed`»
    below.
+
+   Then mark the script: the runner starts no agent for a script without the mark or
+   changed after it (`accept-unreviewed`).
+
+   ```bash
+   .claude/scripts/workflow.sh accept-ok <slug>
+   ```
 6. **Ask the owner.** Show the statement of the request from the card, then the
    checks in plain words, grouped: what must appear, what must stay, what only a
    person can judge in the diff. Add what the second opinion found, the decisions of
@@ -113,7 +120,8 @@ code. The sandbox of the run stays and holds the finished branch.
   checks or the calls of the script to fit the result. Start a second opinion on the
   fix as in step 4: the card, the old and the new script, the log of the failed
   check. It answers whether the fix changes the expected behaviour or hides a defect
-  of the product. Verify its findings, then check the fixed script on the finished
+  of the product. Verify its findings and mark the fixed script with
+  `.claude/scripts/workflow.sh accept-ok <slug>`. Then check it on the finished
   branch:
 
   ```bash
@@ -138,7 +146,11 @@ split the task, or drop it.
 - The script checks the result, not the way: the agent chooses the solution.
 - Before the run the script fails, and fails on the points the task is for.
 - The script also checks what must not change: files of the owner, neighbor modes.
-- The script prints one line per check, so the reason of a failure is visible.
+- The script prints one check line per check, so the reason of a failure is visible:
+  `OK` or `FAIL`, a space, the marker `[new]` (must appear: fails before, passes
+  after) or `[keep]` (must stay: passes before and after), a space and the text.
+  Example: `FAIL [new] the field fits one line`. Before the run the runner stops with
+  `accept-broken` when a `[keep]` line fails or no `[new]` line fails.
 - The agent does not see the script: the card holds neither its text nor its path.
 - The script decides "passed or not". Never call a failed task done.
 - A kept check changes or goes away only when an ADR cancels the behaviour. A failing

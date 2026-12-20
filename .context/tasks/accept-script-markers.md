@@ -233,4 +233,11 @@ Edit:
 
 ### Changes along the way
 
-- –
+- `runner.py`, `worktree_changes`: индекс клона копируется через `shutil.copy2`, а не
+  `shutil.copyfile`. Копия без времени индекса скрывала от git правку в ту же секунду
+  с тем же размером файла. Тест `test_accept_only_takes_only_its_own_commit` падал
+  в полном наборе после нового хелпера `write_accept`.
+- `reason` статуса `check-failed` называет тексты упавших строк:
+  `failed checks: task ([keep] <текст>)`.
+- `workflow.sh accept-ok` с slug вне `[a-z0-9-]` выходит с кодом 2.
+- `workflow.sh` без команды печатает шапку файла до первой строки без `#`.

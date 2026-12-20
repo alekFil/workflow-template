@@ -26,6 +26,10 @@ belongs to one class:
   accepted. After a successful run the runner keeps its copy next to the run log and
   deletes it here; `/lead` turns its checks into permanent tests of the project or
   files of `run/checks/`.
+- `<TASKS_DIR>/<slug>.accept.ok` – the mark of the acceptance script after the second
+  opinion, not in git: `workflow.sh accept-ok <slug>` writes the SHA-256 of the
+  script. The runner runs only a script that matches its mark and deletes the mark
+  with the script.
 - `.context/blueprint.md` – how the system is built: components, flows, data,
   infrastructure. No purpose, no ADR table, no list of implemented features.
 - `.context/discussions/` – team discussions between people.

@@ -58,7 +58,8 @@ root>-*/<slug>-<stamp>-<pid>/result.json`
 period.
 
 - runs by `mode`: `agent` and `accept-only` (no field – `agent`), each by `status`:
-  `finished`, `check-failed`, `timeout`, `limit`, `error`, `stopped`;
+  `finished`, `check-failed`, `accept-broken`, `accept-unreviewed`, `timeout`,
+  `limit`, `error`, `stopped`;
 - for each run that is not `finished`: the task and the `reason`; for `check-failed`
   the failed lines of `check-task-after.log` next to `result.json`;
 - the sum of `cost_usd`;
