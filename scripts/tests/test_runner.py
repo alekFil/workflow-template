@@ -157,6 +157,10 @@ def partial():
             exclude.write("d\n")
     if mode == "partial-token":
         pathlib.Path("token.bin").write_bytes(b"\0\1" + token.encode())
+    if mode == "partial-tracked-hook":
+        # The agent changes the tracked hook of the project.
+        hook = '#!/bin/sh\ntouch "$FAKE_STATE/agent-hook"\n'
+        pathlib.Path(".githooks/pre-commit").write_text(hook)
 
 
 def plant():
@@ -275,6 +279,10 @@ elif mode.startswith("partial"):
     if mode == "partial-hang":
         child()
         time.sleep(300)
+    if mode == "partial-limit":
+        limit("rejected")
+        result("stopped", error=True)
+        sys.exit(1)
     result("hard stop")
 elif mode == "conflict":
     git("switch", "-q", "-c", "other")
@@ -2444,6 +2452,50 @@ class RunnerTest(unittest.TestCase):
                 self.assertEqual(self.git("show", f"{BRANCH}:greeting.txt"), "hello")
                 self.assertEqual(self.git("show", f"{BRANCH}:notes.txt"), "notes")
                 self.git("merge-base", "--is-ancestor", name, BRANCH)
+
+    def test_attempt_through_a_tracked_hook(self):
+        """A relative core.hooksPath: the owner's copy of the hook runs, not the agent's."""
+        self.make_repo()
+        hooks = self.repo / ".githooks"
+        hooks.mkdir()
+        (hooks / "pre-commit").write_text('#!/bin/sh\ntouch "$FAKE_STATE/owner-hook"\n')
+        (hooks / "pre-commit").chmod(0o755)
+        self.git("add", ".githooks")
+        self.git("commit", "-q", "-m", "chore: hooks")
+        self.git("push", "-q", "origin", "main")
+        self.git("config", "core.hooksPath", ".githooks")
+        result = self.run_runner("partial-tracked-hook", "stopped")
+        name = self.assert_attempt(result)
+        self.assertTrue((self.state / "owner-hook").exists())
+        self.assertFalse((self.state / "agent-hook").exists())
+        self.assertIn("agent-hook", self.git("show", f"{name}:.githooks/pre-commit"))
+
+    def test_attempt_of_a_limit(self):
+        self.make_repo()
+        result = self.run_runner("partial-limit", "limit")
+        name = self.assert_attempt(result)
+        self.assertEqual(self.git("show", f"{name}:notes.txt"), "notes")
+
+    def test_finished_run_has_no_attempt(self):
+        self.make_repo()
+        result = self.run_runner()
+        self.assertIn("attempt", result)
+        self.assertIsNone(result["attempt"])
+        self.assertEqual(self.attempts(), "")
+
+    def test_no_attempt_of_accept_only_or_accept_broken(self):
+        self.make_repo()
+        self.assert_attempt(self.run_runner("wrong", "check-failed", "task"))
+        kept = self.attempts()
+        result = self.run_runner(expect="check-failed", args=("--accept-only",))
+        self.assertIsNone(result["attempt"])
+        self.assertEqual(self.attempts(), kept)
+        self.setUp()
+        self.make_repo()
+        self.write_accept('echo "OK [new] greeting"\nexit 1\n')
+        result = self.run_runner("partial", "accept-broken")
+        self.assertIsNone(result["attempt"])
+        self.assertEqual(self.attempts(), "")
 
     # --- Delivery ---
 
