@@ -365,6 +365,55 @@ finish feature/night
 expect_branches feature/night feature/oa
 on_origin feature/oa || fail "$CASE: origin/feature/oa is gone"
 
+# 9f. Squash merge of a batch: a task branch only on origin goes there; a branch in the
+# batch without a close commit and the branch of a task closed in main before the batch
+# stay, here and on origin.
+CASE="batch-squash"
+setup squash
+chain feature/old main old
+merge_ff feature/old
+git -C "$REPO" checkout -q main
+git -C "$REPO" merge -q --ff-only feature/old
+chain feature/qa main qa
+chain feature/qb feature/qa qb
+git -C "$REPO" checkout -q -b feature/fresh feature/qa
+git -C "$REPO" push -q -u origin feature/fresh 2>/dev/null
+git -C "$REPO" checkout -q feature/qb
+batch feature/night
+git -C "$REPO" checkout -q main
+git -C "$REPO" branch -q -D feature/qa
+work="$TMP/squash-merge"
+git clone -q "$(git -C "$REPO" remote get-url origin)" "$work" 2>/dev/null
+git -C "$work" merge -q --squash origin/feature/night >/dev/null 2>&1
+git -C "$work" commit -q -m "feat: the batch" -m "Closes-Task: qa
+Closes-Task: qb"
+git -C "$work" push -q origin HEAD:main 2>/dev/null
+finish feature/night
+[ "$CODE" = 0 ] || fail "$CASE: exit $CODE: $OUT"
+expect_gone feature/night feature/qb
+! on_origin feature/qa || fail "$CASE: origin/feature/qa stays"
+! on_origin feature/qb || fail "$CASE: origin/feature/qb stays"
+expect_branches feature/fresh feature/old
+on_origin feature/fresh || fail "$CASE: origin/feature/fresh is gone"
+on_origin feature/old || fail "$CASE: origin/feature/old is gone"
+DONE=$(bash "$REPO/.claude/scripts/workflow.sh" done)
+grep -q " qa,qb $" <<< "$DONE" || fail "$CASE: done misses qa, qb: $DONE"
+
+# 9g. A batch closed without a merge: the refusal deletes no task branch.
+CASE="batch-closed"
+setup batchclosed
+chain feature/ca main ca
+chain feature/cb feature/ca cb
+batch feature/night
+git -C "$REPO" checkout -q main
+git -C "$REPO" push -q origin --delete feature/night 2>/dev/null
+finish feature/night
+[ "$CODE" = 1 ] || fail "$CASE: exit $CODE: $OUT"
+expect_out "feature/night is CLOSED, not MERGED – nothing is changed."
+expect_branches feature/night feature/ca feature/cb
+on_origin feature/ca || fail "$CASE: origin/feature/ca is gone"
+on_origin feature/cb || fail "$CASE: origin/feature/cb is gone"
+
 # 10. Both layers keep the same finish-merge and the same /close.
 CASE="layers"
 for f in .claude/scripts/workflow.sh .claude/skills/close/SKILL.md; do
