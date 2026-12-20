@@ -15,7 +15,9 @@
 #                           wait until the branch is MERGED or CLOSED
 #   workflow.sh finish-merge <branch> <target>
 #                           after the merge: update <target>, delete the local branch
-#                           and the attempt branches attempt/<slug>-<n> of its task
+#                           and the attempt branches attempt/<slug>-<n> of its tasks;
+#                           a batch branch also deletes the branches feature/<slug> of
+#                           its tasks, here and on origin, when the batch holds them
 #   workflow.sh update [--yes]
 #                           update the workflow files from the template: runs
 #                           install.sh of main (WT_REF, WT_SOURCE as for install.sh)
@@ -373,14 +375,13 @@ closes_task() {
         }'
 }
 
-# Print the local attempt branches attempt/<slug>-<n> of the task of a branch. The
-# slug comes from "Closes-Task:" in the commits of the branch that the local target
-# lacks. When the local target already holds the branch (pulled before), its newest
-# earlier value without the branch from the reflog stands in. Without such a value or
-# such lines the slug is the last part of the branch name: a guess never reaches into
-# the history of the target, where other tasks are.
-task_attempts() {
-    local branch="refs/heads/$1" target="refs/heads/$2" base="" sha slugs="" slug ref
+# Print the slugs of "Closes-Task:" in the commits of the branch that the local target
+# lacks: one for a task branch, several for a batch branch. When the local target
+# already holds the branch (pulled before), its newest earlier value without the branch
+# from the reflog stands in. Without such a value nothing is printed: a guess never
+# reaches into the history of the target, where other tasks are.
+task_slugs() {
+    local branch="refs/heads/$1" target="refs/heads/$2" base="" sha
     if git -C "$CODE_DIR" show-ref --verify --quiet "$target"; then
         for sha in $(git -C "$CODE_DIR" rev-parse "$target") \
             $(git -C "$CODE_DIR" reflog show --format=%H -n 100 "$target" 2>/dev/null || true); do
@@ -391,7 +392,13 @@ task_attempts() {
             fi
         done
     fi
-    [ -n "$base" ] && slugs=$(closes_task "$branch" --not "$base")
+    if [ -n "$base" ]; then closes_task "$branch" --not "$base"; fi
+}
+
+# Print the local attempt branches attempt/<slug>-<n> of the tasks of a branch, the
+# slugs from task_slugs. Without slugs the slug is the last part of the branch name.
+task_attempts() {
+    local slugs="$2" slug ref
     if [ -z "$slugs" ] && [[ "${1##*/}" =~ ^[a-z0-9-]+$ ]]; then
         slugs="${1##*/}"
     fi
@@ -405,8 +412,36 @@ task_attempts() {
     done
 }
 
+# Does the branch hold all the work of the task branch? The batch branch may be rebased
+# by /close, so the same changes under other hashes count too.
+holds() {
+    local batch="$1" task="$2" picked
+    git -C "$CODE_DIR" merge-base --is-ancestor "$task" "$batch" && return 0
+    picked=$(git -C "$CODE_DIR" cherry "$batch" "$task") || return 1
+    ! grep -q '^+' <<< "$picked"
+}
+
+# Print "<name> <local tip or -> <origin tip or ->" for each branch feature/<slug> of
+# the slugs other than the branch itself. The third argument is the ls-remote output of
+# origin for refs/heads/feature/*; "-" there means origin did not answer.
+task_branches() {
+    local branch="$1" heads="$3" slug name here there
+    for slug in $2; do
+        name="feature/$slug"
+        [ "$name" = "$branch" ] && continue
+        here=$(git -C "$CODE_DIR" rev-parse -q --verify "refs/heads/$name" || true)
+        there=""
+        if [ "$heads" != "-" ]; then
+            there=$(awk -v ref="refs/heads/$name" '$2 == ref { print $1 }' <<< "$heads")
+        fi
+        [ -z "$here" ] && [ -z "$there" ] && continue
+        echo "$name ${here:--} ${there:--}"
+    done
+}
+
 finish_merge() {
     local branch="$1" target="$2" state current remote attempts name deleted="" kept=""
+    local slugs heads="" tasks here there gone="" left="" origin_down=0
     remote=$(target_remote)
     state=$(merge_state "$branch" "$target") || { echo "The remote does not answer – try again later."; return 1; }
     if [ "$state" != "MERGED" ]; then
@@ -414,7 +449,13 @@ finish_merge() {
         return 1
     fi
     # Before the target moves: the local target tells the commits of the task.
-    attempts=$(task_attempts "$branch" "$target")
+    slugs=$(task_slugs "$branch" "$target")
+    attempts=$(task_attempts "$branch" "$slugs")
+    if [ -n "$slugs" ]; then
+        heads=$(GIT_TERMINAL_PROMPT=0 git -C "$CODE_DIR" ls-remote origin "refs/heads/feature/*" 2>/dev/null) \
+            || { heads="-"; origin_down=1; }
+    fi
+    tasks=$(task_branches "$branch" "$slugs" "$heads")
     current=$(git -C "$CODE_DIR" branch --show-current)
     if [ "$current" = "$branch" ]; then
         if ! git -C "$CODE_DIR" diff --quiet HEAD; then
@@ -430,6 +471,28 @@ finish_merge() {
         # Another branch is checked out: move the target without touching the work tree.
         git -C "$CODE_DIR" fetch -q "$remote" "refs/heads/$target:refs/heads/$target"
     fi
+    # The branches of the tasks of a batch: before the batch branch goes, it proves
+    # that it holds them. Only a branch it holds is deleted, here and on origin.
+    while read -r name here there; do
+        [ -n "$name" ] || continue
+        if [ "$here" != "-" ]; then
+            if holds "refs/heads/$branch" "$here" && git -C "$CODE_DIR" branch -q -D "$name" 2>/dev/null; then
+                gone+="${gone:+, }$name"
+            else
+                left+="${left:+, }$name"
+            fi
+        fi
+        if [ "$there" != "-" ]; then
+            if git -C "$CODE_DIR" cat-file -e "$there^{commit}" 2>/dev/null \
+                && holds "refs/heads/$branch" "$there" \
+                && GIT_TERMINAL_PROMPT=0 git -C "$CODE_DIR" push -q \
+                    "--force-with-lease=refs/heads/$name:$there" origin ":refs/heads/$name" 2>/dev/null; then
+                gone+="${gone:+, }origin/$name"
+            else
+                left+="${left:+, }origin/$name"
+            fi
+        fi
+    done <<< "$tasks"
     # -D: after a rebase merge the hashes differ; is_merged has proved the work is in.
     git -C "$CODE_DIR" branch -q -D "$branch"
     # An attempt is never merged, so -D. One that git keeps (checked out in a worktree)
@@ -448,6 +511,15 @@ finish_merge() {
     fi
     if [ -n "$kept" ]; then
         echo "Attempt branches kept: $kept."
+    fi
+    if [ -n "$gone" ]; then
+        echo "Task branches deleted: $gone."
+    fi
+    if [ -n "$left" ]; then
+        echo "Task branches kept: $left."
+    fi
+    if [ "$origin_down" = 1 ]; then
+        echo "origin did not answer: the task branches there are not checked."
     fi
     return 0
 }
