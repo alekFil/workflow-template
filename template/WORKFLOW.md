@@ -130,11 +130,42 @@ Before the run:
 1. Set `RUNNER_CHECK` in `.claude/workflow.conf`, for example `'pytest -q'`, and commit
    it. Or write `.context/tasks/<slug>.accept.sh`, a script that fails now and passes
    when the task is done. Ask Claude to write it and to list the checks in plain words.
+   After the second opinion on the script, mark it:
+   `.claude/scripts/workflow.sh accept-ok <slug>`.
 2. Switch to `main` or `dev`. A branch `feature/<slug>` may exist if it holds only the
    card with its plan. With `--base` it must also contain the base.
 
 The result is JSON: `status`, `base`, `pull_request`, `report` of the agent and
 `next`, the command that finishes the task after the merge.
+
+### Acceptance script
+
+The script prints one check line per check, on stdout or stderr:
+
+```text
+FAIL [new] the field «Student name» fits one line
+OK [keep] frontend tests
+```
+
+- A check line starts with `OK` or `FAIL`, then a space, the marker `[new]` or
+  `[keep]`, a space and the text of the check. The runner reads no other lines.
+- `[new]` – must appear: it fails before the run and passes after it.
+- `[keep]` – must stay: it passes before and after the run.
+- Before the run a script with check lines must fail at least one `[new]` line, fail
+  no `[keep]` line and exit with a code other than 0. Otherwise the status is
+  `accept-broken` and the agent does not start; `reason` names the failed `[keep]`
+  lines or says that no `[new]` line failed.
+- After the run the script passes only with exit code 0 and no `FAIL` line.
+- `failed` of the check `task` in the result lists the texts of the failed lines:
+  `{"before": {"new": [...], "keep": [...]}, "after": ...}`. A stage that did not
+  run is `null`; for a script without check lines `failed` is `null`.
+- A script without check lines is judged by its exit code alone.
+
+`workflow.sh accept-ok <slug>` writes `.context/tasks/<slug>.accept.ok` with the
+SHA-256 of the script. The runner starts the agent, and `--accept-only` checks the
+script, only when the mark matches the script. No mark, or a script changed after the
+mark – `accept-unreviewed`. After `finished` the runner removes the mark with the
+script. A run with only `RUNNER_CHECK` needs no mark.
 
 ### Base of the task
 
@@ -169,8 +200,8 @@ python3 .claude/scripts/runner.py session-tab-copies --base feature/session-tabs
 ### Acceptance only
 
 After `check-failed` the sandbox of the run stays. When the code of the agent is right
-and the acceptance script is wrong, fix the script and check the same branch again,
-without a new agent:
+and the acceptance script is wrong, fix the script, mark it with `accept-ok` after the
+second opinion on the fix, and check the same branch again, without a new agent:
 
 ```bash
 python3 .claude/scripts/runner.py <slug> --accept-only
@@ -196,14 +227,16 @@ The acceptance outlives the task. After the review `/lead` turns the checks of
 on a running application, and pushes them to the same pull request. The project
 check runs the tests on every task; a rehearsal runs all of `run/checks/`.
 
-| Status         | Meaning                                          |
-| -------------- | ------------------------------------------------ |
-| `finished`     | The task is done and the checks pass             |
-| `check-failed` | The agent finished, but a check fails            |
-| `stopped`      | The agent or you stopped the run                 |
-| `timeout`      | No result within `RUNNER_TIMEOUT` minutes        |
-| `limit`        | The subscription limit is used up                |
-| `error`        | The run could not start or deliver, see `reason` |
+| Status              | Meaning                                                            |
+| ------------------- | ------------------------------------------------------------------ |
+| `finished`          | The task is done and the checks pass                               |
+| `check-failed`      | The agent finished, but a check fails                              |
+| `accept-broken`     | The script fails a `[keep]` line or no `[new]` line before the run |
+| `accept-unreviewed` | The script has no `accept-ok` mark or changed after it             |
+| `stopped`           | The agent or you stopped the run                                   |
+| `timeout`           | No result within `RUNNER_TIMEOUT` minutes                          |
+| `limit`             | The subscription limit is used up                                  |
+| `error`             | The run could not start or deliver, see `reason`                   |
 
 Logs are in `~/.cache/workflow-runner/`. After a failure the sandbox stays there too.
 
