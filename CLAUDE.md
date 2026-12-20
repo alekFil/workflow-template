@@ -111,6 +111,22 @@ If a skill or workflow improvement appeared in a working project:
 Skills are not explicitly versioned. Change history – in git log and
 `docs/decisions/`. Tag `v1` marks the workflow before the 2026-11 redesign.
 
+### Findings
+
+A finding is a problem of the template found during work: in a pilot, a review, a
+leader session of a managed project. This section and `scripts/findings.sh` are for
+this repository only; `template/` has no counterpart.
+
+- Record a finding in the same turn it is named. Either it gets its own card
+  (`/task`), or it becomes an item in the `## Находки` section of an open card.
+- Each item of `## Находки` ends with a mark: `→ <slug>` (the card that carries it)
+  or `отклонено: <причина>`.
+- Before `/close` of a card with `## Находки`, run `scripts/findings.sh <slug>`. A
+  card with an unmarked item is not closed.
+- "Is everything recorded?" is answered only after a sweep of the sources (leader
+  transcripts, runner reports, the conversation) and with the output of
+  `scripts/findings.sh`. Never from memory.
+
 ### What NOT to touch
 
 - All files in `template/` keep `{PLACEHOLDERS}` – do not fill with real data.
