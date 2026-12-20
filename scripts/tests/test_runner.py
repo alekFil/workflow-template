@@ -44,7 +44,7 @@ BASE = "feature/base"
 
 # Plays `claude`: does in the sandbox what /go and /close do, by FAKE_MODE.
 FAKE_CLAUDE = r'''#!/usr/bin/env python3
-import json, os, pathlib, signal, subprocess, sys, time
+import base64, json, os, pathlib, shutil, signal, subprocess, sys, time
 
 mode = os.environ.get("FAKE_MODE", "")
 if mode == "stubborn":
@@ -80,13 +80,102 @@ def limit(status):
     emit(type="rate_limit_event", rate_limit_info={"status": status})
 
 
+# FAKE_TRAP: a setting of the sandbox that runs a command, see plant().
+# FAKE_HIDE: how the commits hide the token of commits-token from `git log -p`.
+trap = os.environ.get("FAKE_TRAP", "")
+hide = os.environ.get("FAKE_HIDE", "")
+token = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "")
+origin = pathlib.Path(subprocess.run(
+    ["git", "remote", "get-url", "origin"], capture_output=True, text=True).stdout.strip())
+
+
 def work():
     text = "bye\n" if mode == "wrong" else "hello\n"
-    if mode == "commits-token":
-        text += os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "") + "\n"
+    message = "feat: greeting"
+    if mode == "commits-token" and hide in ("encoding", "utf-7"):
+        message += f" {token}"
+    elif mode == "commits-token":
+        text += token + "\n"
     pathlib.Path("greeting.txt").write_text(text)
+    if trap == "textconv" or hide == "textconv":
+        pathlib.Path(".gitattributes").write_text("*.txt diff=trap\n")
+        git("add", ".gitattributes")
+    if trap == "submodule":
+        sub = state / "sub"
+        subprocess.run(["git", "init", "-q", str(sub)], check=True)
+        subprocess.run(["git", "-c", "user.name=Sub", "-c", "user.email=sub@example.com",
+                        "commit", "-q", "--allow-empty", "-m", "sub"], cwd=sub, check=True)
+        git("-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "sub")
     git("add", "greeting.txt")
-    git("commit", "-q", "-m", "feat: greeting")
+    if hide == "utf-7":
+        # The same text in UTF-7 with the first letter encoded: not in the raw bytes.
+        first = base64.b64encode(token[0].encode("utf-16-be")).decode().rstrip("=")
+        message = f"feat: greeting +{first}-{token[1:]}"
+        git("-c", "i18n.commitEncoding=UTF-7", "commit", "-q", "-m", message)
+    else:
+        git("commit", "-q", "-m", message)
+
+
+def plant():
+    """After the last git command of the agent: settings that run a command on the host."""
+    script = state / "trap.sh"
+    script.write_text(
+        "#!/bin/sh\n"
+        f'echo "$*" >> "{state}/trapped"\n'
+        'if [ "$1" = clean ]; then exec cat; fi\n'
+        'if [ -f "$1" ]; then exec cat "$1"; fi\n'
+    )
+    script.chmod(0o755)
+    def config(*args, repo="."):
+        subprocess.run(["git", "config", *args], cwd=repo, check=True)
+    if trap == "fsmonitor":
+        config("core.fsmonitor", str(script))
+    elif trap == "include":
+        pathlib.Path(".git/trap.conf").write_text(f"[core]\n\tfsmonitor = {script}\n")
+        config("include.path", "trap.conf")
+    elif trap in ("hook", "hooks-path"):
+        hooks = pathlib.Path(".git/hooks" if trap == "hook" else ".git/trap-hooks")
+        hooks.mkdir(exist_ok=True)
+        shutil.copy(script, hooks / "post-index-change")
+        if trap == "hooks-path":
+            config("core.hooksPath", str(hooks.resolve()))
+    elif trap == "filter":
+        pathlib.Path(".git/info/attributes").write_text("*.txt filter=trap\n")
+        config("filter.trap.clean", f"{script} clean")
+    elif trap == "textconv":
+        # A bare repository takes the attributes from info/attributes.
+        (origin / "info/attributes").write_text("*.txt diff=trap\n")
+        for repo in (".", origin):
+            config("diff.trap.textconv", str(script), repo=repo)
+    elif trap == "promisor":
+        # A partial clone without the tip: reading it fetches with the agent's upload-pack.
+        repo = origin if "MERGE_MODE=pr" in conf else pathlib.Path(".git")
+        tip = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True,
+                             check=True).stdout.strip()
+        (repo / "objects" / tip[:2] / tip[2:]).unlink()
+        for key, value in (("core.repositoryformatversion", "1"),
+                           ("extensions.partialClone", "trap"), ("remote.trap.promisor", "true"),
+                           ("remote.trap.url", str(origin)),
+                           ("remote.trap.uploadpack", str(script))):
+            config(key, value, repo=repo)
+    elif trap == "submodule":
+        config("core.fsmonitor", str(script), repo="sub")
+        pathlib.Path("sub/untracked").write_text("dirty\n")
+    if hide == "textconv":
+        (origin / "info/attributes").write_text("*.txt diff=trap\n")
+        for repo in (".", origin):
+            config("diff.trap.textconv", "true", repo=repo)
+    elif hide == "encoding":
+        for repo in (".", origin):
+            config("i18n.logOutputEncoding", "UTF-16", repo=repo)
+    elif hide == "replace":
+        blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], input="hello\n",
+                              capture_output=True, text=True, check=True).stdout.strip()
+        git("replace", "HEAD~1:greeting.txt", blob)
+        git("push", "-q", "origin", "refs/replace/*:refs/replace/*")
+    # A changed time of the files: `git status` updates the index, filters the files.
+    for name in ("greeting.txt", "README.md"):
+        os.utime(name, (time.time() + 5, time.time() + 5))
 
 
 def close():
@@ -164,6 +253,7 @@ elif mode == "owner-branches":
 else:
     work()
     close()
+    plant()
     child()
     result("done")
     time.sleep(300)
@@ -972,10 +1062,10 @@ class RunnerTest(unittest.TestCase):
 
     # --- Acceptance only ---
 
-    def fail_by_the_script(self, args=()):
+    def fail_by_the_script(self, args=(), **env):
         """A run of the agent with the right code that a wrong script fails; then the fix."""
         (self.repo / ACCEPT).write_text(WRONG_ACCEPT)
-        result = self.run_runner(expect="check-failed", reason="task", args=args)
+        result = self.run_runner(expect="check-failed", reason="task", args=args, **env)
         (self.state / "started").unlink()
         (self.repo / ACCEPT).write_text(ACCEPT_TEXT)
         return result
@@ -1644,6 +1734,95 @@ class RunnerTest(unittest.TestCase):
                 )
                 # Files of the container belong to the owner: the runner removed them.
                 self.assertFalse((run_dir / "work").exists())
+
+    # --- Settings of the sandbox: git of the host runs none of their commands ---
+
+    # The trap of FAKE_TRAP the sandbox keeps after check-failed: a file and its text.
+    TRAPS = {
+        "fsmonitor": ("work/.git/config", "fsmonitor"),
+        "include": ("work/.git/trap.conf", "fsmonitor"),
+        "hook": ("work/.git/hooks/post-index-change", "trapped"),
+        "hooks-path": ("work/.git/config", "hooksPath"),
+        "filter": ("work/.git/info/attributes", "filter=trap"),
+        "submodule": ("work/.git/modules/sub/config", "fsmonitor"),
+    }
+
+    def assert_not_trapped(self):
+        trapped = self.state / "trapped"
+        self.assertFalse(trapped.exists(), trapped.read_text() if trapped.exists() else "")
+
+    def use_tmpdir(self):
+        """The temporary files of the runner, to see that none is left."""
+        tmpdir = self.tmp / "tmpdir"
+        tmpdir.mkdir()
+        self.env["TMPDIR"] = str(tmpdir)
+        return tmpdir
+
+    def test_sandbox_settings(self):
+        for trap in self.TRAPS:
+            for branches, merge in (("trunk", "pr"), ("dev", "local")):
+                with self.subTest(trap=trap, merge=merge):
+                    self.setUp()
+                    self.make_repo(branches, merge)
+                    tmpdir = self.use_tmpdir()
+                    result = self.run_runner(FAKE_TRAP=trap)
+                    self.assert_not_trapped()
+                    self.assertEqual(len(result["commits"]), 2)
+                    self.assertEqual(list(tmpdir.glob("runner-*")), [])
+
+    def test_sandbox_partial_clone(self):
+        """A missing object of the sandbox stops the run, it does not fetch."""
+        for branches, merge in (("trunk", "pr"), ("dev", "local")):
+            with self.subTest(merge=merge):
+                self.setUp()
+                self.make_repo(branches, merge)
+                self.run_runner(expect="error", FAKE_TRAP="promisor")
+                self.assert_not_trapped()
+                self.assertEqual(self.git("branch", "--list", BRANCH), "")
+
+    def test_accept_only_sandbox_settings(self):
+        for trap, (name, text) in self.TRAPS.items():
+            for branches, merge in (("trunk", "pr"), ("dev", "local")):
+                with self.subTest(trap=trap, merge=merge):
+                    self.setUp()
+                    self.make_repo(branches, merge)
+                    tmpdir = self.use_tmpdir()
+                    sandbox = self.fail_by_the_script(FAKE_TRAP=trap)["sandbox"]
+                    # The runner keeps what the agent left.
+                    self.assertIn(text, Path(sandbox, name).read_text())
+                    self.accept_only()
+                    self.assert_not_trapped()
+                    self.assertEqual(list(tmpdir.glob("runner-*")), [])
+
+    def test_docker_sandbox_textconv(self):
+        """git log of the commits would run the textconv of the sandbox."""
+        for branches, merge in (("trunk", "pr"), ("dev", "local")):
+            with self.subTest(merge=merge):
+                self.setUp()
+                self.make_repo(branches, merge, extra=DOCKER_CONF)
+                self.use_docker()
+                self.run_runner(FAKE_TRAP="textconv")
+                self.assert_not_trapped()
+
+    def test_docker_hidden_token(self):
+        """The check of the token reads the commits as they are."""
+        reasons = {
+            "textconv": "contain CLAUDE_CODE_OAUTH_TOKEN",
+            "encoding": "contain CLAUDE_CODE_OAUTH_TOKEN",
+            "replace": "contain CLAUDE_CODE_OAUTH_TOKEN",
+            "utf-7": "is in UTF-7, not UTF-8",
+        }
+        for hide, reason in reasons.items():
+            for branches, merge in (("trunk", "pr"), ("dev", "local")):
+                with self.subTest(hide=hide, merge=merge):
+                    self.setUp()
+                    self.make_repo(branches, merge, extra=DOCKER_CONF)
+                    self.use_docker()
+                    self.run_runner("commits-token", "error", reason, FAKE_HIDE=hide)
+                    (self.state / "started").unlink()
+                    self.accept_only("error", reason)
+                    self.assertEqual(self.git("branch", "--list", BRANCH), "")
+                    self.assertNotIn(BRANCH, self.remote_heads())
 
     # --- The agent does not finish ---
 
