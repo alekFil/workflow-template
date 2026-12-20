@@ -131,10 +131,40 @@ Before the run:
    it. Or write `.context/tasks/<slug>.accept.sh`, a script that fails now and passes
    when the task is done. Ask Claude to write it and to list the checks in plain words.
 2. Switch to `main` or `dev`. A branch `feature/<slug>` may exist if it holds only the
-   card with its plan.
+   card with its plan. With `--base` it must also contain the base.
 
-The result is JSON: `status`, `pull_request`, `report` of the agent and `next`, the
-command that finishes the task after the merge.
+The result is JSON: `status`, `base`, `pull_request`, `report` of the agent and
+`next`, the command that finishes the task after the merge.
+
+### Base of the task
+
+The task starts from the integration branch, `main` or `dev`. `--base` names another
+branch: the branch of a task that is not merged yet, or an attempt `attempt/*`.
+
+```bash
+python3 .claude/scripts/runner.py session-tab-copies --base feature/session-tabs
+```
+
+- In the sandbox the integration branch points to the base. The agent gets the
+  changes of the base, and the checks before the run take the base.
+- With `MERGE_MODE=pr` the runner looks for the branch on `origin` first, then here;
+  with `local` only here. No branch – `error` before the agent starts.
+- `--base` takes only a branch name. A tag, a commit or a value that starts with `-`
+  is refused.
+- A base on `origin` is the target of the pull request: a pull request on top of a
+  pull request. Merge the base first, then the task: the hosting moves the pull
+  request of the task to the integration branch, and `next` names that branch as the
+  target. A base only here gives a pull request to the integration branch with the
+  commits of the base.
+- With `local` the command in `next` merges the task branch with the commits of the
+  base into the integration branch. When the base does not contain the integration
+  branch, `notes` says so: rebase the task branch onto it first.
+- `commits` lists only the commits of the task. `base` names the base; without
+  `--base` – the integration branch.
+- A card of `depends` counts as closed when the base has no such card. When the base
+  has no card of the task, the runner takes it from the integration branch or from
+  the working copy.
+- The runner does not change or push the base branch.
 
 The acceptance outlives the task. After the review `/lead` turns the checks of
 `accept.sh` into tests of the project, or into files of `run/checks/` for behaviour
@@ -180,7 +210,7 @@ The runner builds the image from `.claude/runner/Dockerfile`: `claude`, git, Pyt
 and bash. Add the packages of your project to this file, for example Node or uv. Put
 files for `COPY` next to it: the directory `.claude/runner/` is the build context.
 
-- The runner takes the directory from the integration branch, not from the working
+- The runner takes the directory from the base of the task, not from the working
   copy: commit an edit before the run.
 - The tag is `workflow-runner:<hash>` of the directory. An edit of any file in it
   gives a new image.
