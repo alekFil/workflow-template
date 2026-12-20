@@ -92,6 +92,11 @@ update` replaces them. Changes of the workflow for this project go into
 {**2. State – in {STATE_STORAGE}.**}
 {Do not store in process memory.}
 
+{**3. Public contract – compatible.**}
+{An API, a file format or a schema others call keeps its old calls working.}
+{A breaking change only by the owner's decision. CI checks it where a tool exists:}
+{`oasdiff breaking` of the OpenAPI against the last tag.}
+
 {Add rules specific to your project.}
 
 ## Environment and commands
