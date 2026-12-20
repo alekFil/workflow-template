@@ -1,7 +1,7 @@
 ---
 title: "Доверие к тестам: защита тестов поведения от переписывания"
 status: next
-priority: 3
+priority: 12
 created: 2026-12-19
 milestone: factory-remote
 ---

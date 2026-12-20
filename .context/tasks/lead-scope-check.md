@@ -1,7 +1,7 @@
 ---
 title: "Лидер останавливается, когда задача выросла"
 status: next
-priority: 4
+priority: 8
 created: 2026-12-19
 milestone: factory-remote
 ---

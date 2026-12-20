@@ -1,7 +1,7 @@
 ---
 title: "Ссылки на чужие репозитории в pull request и коммитах"
 status: next
-priority: 6
+priority: 25
 created: 2026-11-27
 milestone: template-base
 ---

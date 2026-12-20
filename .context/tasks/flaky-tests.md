@@ -1,7 +1,7 @@
 ---
 title: "Нестабильный тест не прячется"
 status: next
-priority: 3
+priority: 9
 created: 2026-12-20
 milestone: factory-remote
 ---

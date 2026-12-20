@@ -1,7 +1,7 @@
 ---
 title: "Почта фабрики: команда mail и доставка через директорию"
 status: next
-priority: 20
+priority: 35
 created: 2026-12-16
 milestone: factory-global
 ---

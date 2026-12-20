@@ -1,7 +1,7 @@
 ---
 title: "Проверки безопасности: CI проекта и /security-review в /lead"
 status: next
-priority: 3
+priority: 20
 created: 2026-12-19
 milestone: factory-remote
 ---

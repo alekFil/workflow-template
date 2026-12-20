@@ -1,7 +1,7 @@
 ---
 title: "--take-over берет языки из CLAUDE.md проекта"
 status: next
-priority: 12
+priority: 32
 created: 2026-12-19
 milestone: template-base
 ---

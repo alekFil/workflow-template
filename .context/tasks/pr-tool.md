@@ -1,7 +1,7 @@
 ---
 title: "/close: merge request из форка на GitLab"
 status: next
-priority: 14
+priority: 33
 created: 2026-11-28
 milestone: template-base
 ---
