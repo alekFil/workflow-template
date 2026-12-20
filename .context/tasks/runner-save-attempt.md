@@ -1,6 +1,6 @@
 ---
 title: "Runner сохраняет незавершенную попытку"
-status: next
+status: in-progress
 priority: 4
 created: 2026-12-19
 milestone: factory-remote
@@ -78,3 +78,94 @@ milestone: factory-remote
 - Другая база для проверок «до» при повторе с попытки.
 - Пуш ветки попытки, очистка старых попыток.
 - Передача агенту находок попытки другим путем, кроме карточки и базы.
+
+## Plan
+
+### Context
+
+Runner (`.claude/scripts/runner.py`) после неудачного прогона оставляет песочницу, но
+не сохраняет работу агента в репозитории владельца. Задача добавляет шаг «сохранить
+попытку» в конец прогона.
+Depends on: –
+
+### What to implement
+
+1. `Runner.save_attempt()`: вызывается из `main()` после обработки ошибки, после
+   игнора сигналов, до `stop_proxy()` (контейнер хука нужен образу и сети прогона).
+   Условия: агент стартовал (`agent_stopped`), режим `agent`, статус не `finished`,
+   `result["branch"]` пуст (ветка задачи не попала к владельцу). Любая ошибка шага –
+   строка в `notes`, `attempt` остается `null`.
+2. Точка старта ветки песочницы: `prepare_sandbox()` запоминает коммит `HEAD` рабочей
+   копии после коммита карточки (`self.start`). Работы нет, если `HEAD` песочницы
+   равен `self.start` и снимок рабочей копии равен его дереву.
+3. Коммиты попытки: `HEAD` рабочей копии песочницы, взятый `ls-remote` и fetch в
+   репозиторий инспекции (`refs/attempt/head`).
+4. Снимок рабочей копии без настроек агента: список путей – `ls-files -s` (индекс)
+   и `ls-files --others --exclude-standard` через git-каталог runner, как
+   `worktree_changes()`. Блобы – `hash-object -w --no-filters --stdin-paths` в
+   репозитории инспекции: без фильтров и атрибутов. Ссылка – блоб текста ссылки,
+   режим `120000`; исполняемый файл – `100755`; gitlink индекса остается; путь через
+   символьную ссылку на каталог, удаленный файл, FIFO и вложенный репозиторий
+   пропускаются. Дерево – `update-index --index-info` во временный индекс,
+   `write-tree`, коммит-снимок `commit-tree` в репозитории инспекции.
+5. Если снимок отличается от дерева `HEAD`: клон `run_dir/attempt` (`clone
+   --no-checkout` песочницы `origin.git` + fetch снимка из инспекции), `checkout
+   --detach <снимок>`, `reset --soft <HEAD>`, затем `git commit` с
+   `core.hooksPath=<hooks владельца>` (`rev-parse --path-format=absolute --git-path
+   hooks` в ROOT) и идентичностью владельца (`-c user.name/user.email`, как в
+   песочнице). С `RUNNER_ISOLATION=docker` коммит идет в контейнере прогона
+   (`contained()`), монтируются клон (rw) и каталог hooks (ro), если он есть. Без
+   `--no-verify`.
+6. Хук отклонил коммит (код не 0, таймаут, docker 125): `attempt.diff` в папке
+   прогона – `diff --binary --full-index --no-textconv --no-ext-diff <HEAD>
+   <снимок>` в репозитории инспекции, текст маскирует токен; вывод коммита –
+   `attempt-commit.log`. Ветка попытки тогда указывает на `HEAD`, если в нем есть
+   коммиты после `self.start`, иначе `branch: null`.
+7. Перед созданием ветки: проверка токена в объектах `base..<коммит попытки>`
+   (`check_secret` с параметром tip). Токен найден – ветки нет, только diff.
+8. Ветка `attempt/<slug>-<n>`: `n` – максимум номеров локальных веток
+   `refs/heads/attempt/<slug>-<число>` плюс 1; `update-ref` с пустым старым значением
+   после fetch объектов из клона попытки. Клон `run_dir/attempt` удаляется.
+9. `result["attempt"]`: `null` или `{"branch", "diff"}`; строка в `notes` с командой
+   повтора `runner.py <slug> --base attempt/<slug>-<n>`.
+10. Docstring runner, `template/WORKFLOW.md` («Runner»: ветка попытки, поле
+    `attempt`, повтор с попытки), `/lead` обоих слоев («If the run fails»: назвать
+    ветку или diff попытки, решить с владельцем повтор с `--base` или с нуля,
+    находки – в карточку, не коммитить в песочнице, не обходить хуки).
+11. Копия runner в `template/.claude/scripts/runner.py`.
+12. Тесты в `scripts/tests/test_runner.py`.
+
+### Files
+
+Edit:
+
+- `.claude/scripts/runner.py`, `template/.claude/scripts/runner.py` – шаг попытки
+- `scripts/tests/test_runner.py` – тесты попытки, `owner_state()` без веток
+  `attempt/*`
+- `.claude/skills/lead/SKILL.md`, `template/.claude/skills/lead/SKILL.md` – после
+  неудачного прогона
+- `template/WORKFLOW.md` – раздел «Runner»
+
+### Constraints
+
+- В клонах песочницы runner запускает только `rev-parse`, `ls-remote` и
+  upload-pack (fetch). Настройки, хуки и атрибуты агента не работают.
+- Runner не пушит ветку попытки, не меняет текущую ветку и рабочую копию владельца,
+  не трогает старые ветки попытки.
+- Ключи `result.json` сохраняют смысл; успешный прогон работает как раньше.
+- Нет коммита в обход хука.
+
+### Verification
+
+- `python3 scripts/tests/test_runner.py` проходит, в том числе новые тесты:
+  таймаут с незакоммиченной работой и новым файлом (ветка `attempt/<slug>-1`,
+  ignored-файл не входит, автор – владелец); `check-failed` без незакоммиченной работы
+  (ветка на коммите агента, без нового коммита); второй неудачный прогон дает
+  `-2`, первая ветка не меняется; хук владельца отклоняет коммит (`diff`, ветки нет);
+  хук владельца проходит и видит файлы; хук песочницы не запускается; прогон без
+  работы и отказ до старта агента (`attempt: null`); повтор `--base
+  attempt/<slug>-1`; docker: коммит попытки в контейнере.
+- `RUNNER_CHECK` из `.claude/workflow.conf` проходит.
+- `diff .claude/scripts/runner.py template/.claude/scripts/runner.py` пуст.
+
+### Changes along the way
