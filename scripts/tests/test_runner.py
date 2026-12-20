@@ -2271,15 +2271,23 @@ class RunnerTest(unittest.TestCase):
         for path, text in scripts.items():
             path.write_text("#!/bin/sh\n" + text)
             path.chmod(0o755)
+        # A template of new repositories: git copies its hooks into every clone.
+        template = self.tmp / "template"
+        (template / "hooks").mkdir(parents=True)
+        shutil.copy(hooks / "post-checkout", template / "hooks/post-checkout")
         glob = self.tmp / "gitconfig"
         glob.write_text(
-            f"[core]\n\thooksPath = {hooks}\n"
+            f"[core]\n\thooksPath = {hooks}\n[init]\n\ttemplateDir = {template}\n"
             f'[filter "owner"]\n\tsmudge = {self.tmp / "owner-smudge"}\n'
             "\tclean = sed s/owned/data/\n"
             f'[filter "trap"]\n\tsmudge = {self.tmp / "trap-smudge"}\n\tclean = cat\n'
         )
         self.env["GIT_CONFIG_GLOBAL"] = str(glob)
+        owner = (glob, hooks / "post-checkout", template / "hooks/post-checkout")
+        settings = {path: path.read_bytes() for path in owner}
         result = self.run_runner("attributes")
+        # The runner neither removes nor changes the owner's settings and hooks.
+        self.assertEqual({path: path.read_bytes() for path in owner}, settings)
         self.assertEqual([c["after"] for c in result["checks"]], [0, 0], result)
 
         def lines(name):
