@@ -109,6 +109,11 @@ def work():
     if trap == "textconv" or hide == "textconv":
         pathlib.Path(".gitattributes").write_text("*.txt diff=trap\n")
         git("add", ".gitattributes")
+    if mode == "attributes":
+        # Attributes of the agent that pick a filter of the owner and change line ends.
+        with open(".gitattributes", "a") as attributes:
+            attributes.write("*.txt filter=trap\n*.crlf text eol=lf\n")
+        git("add", ".gitattributes")
     if trap == "submodule":
         add_submodule()
     git("add", "greeting.txt")
@@ -2242,6 +2247,51 @@ class RunnerTest(unittest.TestCase):
         result = self.assert_refused("RUNNER_CHECK does not pass")
         self.assertEqual(result["checks"][1]["before"], "timeout")
         self.assertIsNone(result["sandbox"])
+
+    def test_checks_take_attributes_of_the_base(self):
+        """The check folders: attributes of the base, no hooks of the owner."""
+        self.make_repo(check='grep -q "$(printf "\\r")" lines.crlf && grep -q owned data.dat')
+        self.write_accept(
+            'grep -q hello greeting.txt && grep -q "$(printf "\\r")" lines.crlf\n'
+        )
+        (self.repo / ".gitattributes").write_text("*.dat filter=owner\n*.crlf text eol=crlf\n")
+        (self.repo / "data.dat").write_text("data\n")
+        (self.repo / "lines.crlf").write_text("one\ntwo\n")
+        self.git("add", ".gitattributes", "data.dat", "lines.crlf")
+        self.git("commit", "-q", "-m", "attributes")
+        self.git("push", "-q", "origin", "main")
+        # The global settings of the owner: a hook and filters that log where they run.
+        hooks = self.tmp / "global-hooks"
+        hooks.mkdir()
+        scripts = {
+            hooks / "post-checkout": 'echo "$PWD" >> "$FAKE_STATE/post-checkout"\n',
+            self.tmp / "owner-smudge": 'echo "$PWD" >> "$FAKE_STATE/owner"\nsed s/data/owned/\n',
+            self.tmp / "trap-smudge": 'echo "$PWD" >> "$FAKE_STATE/trap"\ncat\n',
+        }
+        for path, text in scripts.items():
+            path.write_text("#!/bin/sh\n" + text)
+            path.chmod(0o755)
+        glob = self.tmp / "gitconfig"
+        glob.write_text(
+            f"[core]\n\thooksPath = {hooks}\n"
+            f'[filter "owner"]\n\tsmudge = {self.tmp / "owner-smudge"}\n'
+            "\tclean = sed s/owned/data/\n"
+            f'[filter "trap"]\n\tsmudge = {self.tmp / "trap-smudge"}\n\tclean = cat\n'
+        )
+        self.env["GIT_CONFIG_GLOBAL"] = str(glob)
+        result = self.run_runner("attributes")
+        self.assertEqual([c["after"] for c in result["checks"]], [0, 0], result)
+
+        def lines(name):
+            path = self.state / name
+            return path.read_text().splitlines() if path.exists() else []
+
+        def in_checks(name):
+            return {Path(line).name for line in lines(name) if "/check-" in line}
+
+        self.assertEqual(in_checks("owner"), {"check-before", "check-after"}, lines("owner"))
+        self.assertEqual(in_checks("trap"), set(), lines("trap"))
+        self.assertEqual(in_checks("post-checkout"), set(), lines("post-checkout"))
 
     def test_second_runner(self):
         self.make_repo()

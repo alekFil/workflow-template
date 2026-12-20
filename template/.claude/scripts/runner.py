@@ -1595,12 +1595,19 @@ class Runner:
     def run_checks(self, source, commit, stage, judge=lambda check, code: None):
         """Run every check in a fresh clone of source at the commit."""
         checkout = self.run_dir / f"check-{stage}"
-        self.git_local("clone", "-q", "--no-checkout", str(source), str(checkout))
+        # Git of the host writes the files: the attributes of the base, not of the
+        # agent, pick filters and line ends; no hooks of the owner or of the clone.
+        quiet = {"GIT_ATTR_SOURCE": self.base}
+
+        def host_git(*args, cwd=ROOT):
+            self.git_local("-c", f"core.hooksPath={os.devnull}", *args, cwd=cwd, env=quiet)
+
+        host_git("clone", "-q", "--no-checkout", str(source), str(checkout))
         try:
             for check in self.result["checks"]:
                 # The same files for each check, whatever the previous one left.
-                self.git_local("checkout", "-q", "--force", "--detach", commit, cwd=checkout)
-                self.git_local("clean", "-qffdx", cwd=checkout)
+                host_git("checkout", "-q", "--force", "--detach", commit, cwd=checkout)
+                host_git("clean", "-qffdx", cwd=checkout)
                 judge(check, self.run_check(check, checkout, stage))
         finally:
             shutil.rmtree(checkout, ignore_errors=True)
@@ -1641,9 +1648,9 @@ class Runner:
 
     # --- The agent ---
 
-    def git_local(self, *args, cwd=ROOT):
+    def git_local(self, *args, cwd=ROOT, env=None):
         """Git work that grows with the repository: no network limit."""
-        return git(*args, cwd=cwd, timeout=self.timeout)
+        return git(*args, cwd=cwd, timeout=self.timeout, env=env)
 
     def prepare_sandbox(self):
         self.result["sandbox"] = str(self.run_dir)
