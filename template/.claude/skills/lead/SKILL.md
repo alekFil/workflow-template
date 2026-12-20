@@ -36,10 +36,11 @@ Tell the owner the chosen path in one sentence. The owner can change it.
 
 1. **Clarify.** Ask only what cannot be decided without the owner. Take the rest by
    the option you would recommend and list it in step 6.
-2. **Card.** Write the card `<TASKS_DIR>/<slug>.md` or complete it. Quote the request
-   of the owner word for word. Name what must change, what must stay, and what is out
-   of scope. Leave the card uncommitted on the integration branch: the runner takes it
-   as the first commit of the task branch.
+2. **Card.** Write the card `<TASKS_DIR>/<slug>.md` or complete it. State the
+   request and the decisions of the owner in your own words, each decision with its
+   date. Never quote the messages of the owner. Name what must change, what must
+   stay, and what is out of scope. Leave the card uncommitted on the integration
+   branch: the runner takes it as the first commit of the task branch.
 3. **Acceptance script.** Write `<TASKS_DIR>/<slug>.accept.sh` by the rules below.
    Run it on the current code: it must fail, and fail on the points the task is for.
 4. **Second opinion.** Start one fresh agent with the `Agent` tool:
@@ -55,11 +56,13 @@ Tell the owner the chosen path in one sentence. The owner can change it.
    minutes; the script must pass on it. Otherwise skip it: a larger solution is the
    task itself. If the run ends with `check-failed`, read the diff first: the script
    may be wrong.
-6. **Ask the owner.** Show the checks in plain words, grouped: what must appear, what
-   must stay, what only a person can judge in the diff. Add what the second opinion
-   found, the decisions of step 1, and what the run does: pushes the branch, opens a
-   pull request with `MERGE_MODE=pr`, uses the subscription. End with the question.
-   Without an explicit «yes» the runner does not start.
+6. **Ask the owner.** Show the statement of the request from the card, then the
+   checks in plain words, grouped: what must appear, what must stay, what only a
+   person can judge in the diff. Add what the second opinion found, the decisions of
+   step 1, and what the run does: pushes the branch, opens a pull request with
+   `MERGE_MODE=pr`, uses the subscription. End with the question.
+   Without an explicit «yes» the runner does not start. The «yes» also confirms the
+   statement of the request.
 7. **Run.** On the integration branch, from the repository root, in the background
    (Bash with `run_in_background`):
 
