@@ -1,6 +1,7 @@
 #!/bin/bash
 # Checks that workflow.sh finish-merge deletes the attempt branches attempt/<slug>-<n>
-# of the merged task, keeps every other branch, and deletes nothing when it refuses.
+# of the merged task and the task branches of a merged batch, keeps every other branch,
+# and deletes nothing when it refuses.
 # Usage: bash scripts/tests/workflow-finish-merge.sh
 set -euo pipefail
 
@@ -250,6 +251,119 @@ finish feature/off
 [ "$CODE" = 1 ] || fail "$CASE: exit $CODE: $OUT"
 expect_out "The remote does not answer – try again later."
 expect_branches feature/off attempt/off-1
+
+# chain <branch> <from> <slug>: a task branch of a batch from another branch, with the
+# commit of /close, pushed with upstream as the runner pushes it with --no-pr.
+chain() {
+    git -C "$REPO" checkout -q -b "$1" "$2"
+    commit "feat: work of $3"
+    commit "chore: close task $3" "Closes-Task: $3"
+    git -C "$REPO" push -q -u origin "$1" 2>/dev/null
+}
+
+# batch <name>: the batch branch from the current commit, pushed with upstream.
+batch() {
+    git -C "$REPO" checkout -q -b "$1"
+    git -C "$REPO" push -q -u origin "$1" 2>/dev/null
+}
+
+on_origin() { [ -n "$(git -C "$REPO" ls-remote origin "refs/heads/$1")" ]; }
+
+# 9a. A batch of two tasks, the second from the first: the batch branch is merged,
+# finish-merge deletes the task branches here and on origin; done shows both tasks.
+CASE="batch"
+setup batch
+attempts attempt/one-1 attempt/two-1
+chain feature/one main one
+chain feature/two feature/one two
+batch feature/night
+git -C "$REPO" checkout -q main
+merge_ff feature/night
+finish feature/night
+[ "$CODE" = 0 ] || fail "$CASE: exit $CODE: $OUT"
+expect_out "main updated to $(git -C "$REPO" rev-parse --short main), local branch feature/night deleted.
+Attempt branches deleted: attempt/one-1, attempt/two-1.
+Task branches deleted: feature/two, origin/feature/two, feature/one, origin/feature/one."
+expect_gone feature/night feature/one feature/two
+! on_origin feature/one || fail "$CASE: origin/feature/one stays"
+! on_origin feature/two || fail "$CASE: origin/feature/two stays"
+DONE=$(bash "$REPO/.claude/scripts/workflow.sh" done)
+grep -q " one $" <<< "$DONE" || fail "$CASE: done misses one: $DONE"
+grep -q " two $" <<< "$DONE" || fail "$CASE: done misses two: $DONE"
+
+# 9b. /close rebased the batch branch onto a moved main, the hosting merged it with a
+# rebase: the task branches hold the same work under other hashes and go too.
+CASE="batch-rebased"
+setup rebased
+chain feature/ra main ra
+chain feature/rb feature/ra rb
+batch feature/night
+git -C "$REPO" checkout -q main
+echo other > "$REPO/other.txt"
+git -C "$REPO" add other.txt
+git -C "$REPO" commit -q -m "other work on main"
+git -C "$REPO" push -q origin main 2>/dev/null
+git -C "$REPO" checkout -q feature/night
+git -C "$REPO" rebase -q main
+git -C "$REPO" push -q --force-with-lease origin feature/night 2>/dev/null
+merge_rebase feature/night
+git -C "$REPO" checkout -q main
+finish feature/night
+[ "$CODE" = 0 ] || fail "$CASE: exit $CODE: $OUT"
+expect_out "main updated to $(git -C "$REPO" rev-parse --short main), local branch feature/night deleted.
+Task branches deleted: feature/rb, origin/feature/rb, feature/ra, origin/feature/ra."
+expect_gone feature/ra feature/rb
+
+# 9c. A task branch that got a commit after the batch branch was made, and a task
+# branch on origin that moved past the batch: both stay and are named.
+CASE="batch-kept"
+setup kept
+chain feature/ka main ka
+chain feature/kb feature/ka kb
+batch feature/night
+git -C "$REPO" checkout -q feature/ka
+commit "late work"
+git -C "$REPO" checkout -q main
+work="$TMP/kept-late"
+git clone -q "$(git -C "$REPO" remote get-url origin)" "$work" 2>/dev/null
+git -C "$work" checkout -q feature/kb
+echo late >> "$work/late.txt"
+git -C "$work" add late.txt
+git -C "$work" commit -q -m "late on origin"
+git -C "$work" push -q origin feature/kb 2>/dev/null
+merge_ff feature/night
+finish feature/night
+[ "$CODE" = 0 ] || fail "$CASE: exit $CODE: $OUT"
+expect_out "main updated to $(git -C "$REPO" rev-parse --short main), local branch feature/night deleted.
+Task branches deleted: feature/kb, origin/feature/ka.
+Task branches kept: origin/feature/kb, feature/ka."
+expect_branches feature/ka
+on_origin feature/kb || fail "$CASE: origin/feature/kb is gone"
+
+# 9d. One task: a branch feature/<slug> of another task stays, here and on origin.
+CASE="single"
+setup single
+task feature/sa sa
+git -C "$REPO" checkout -q main
+task feature/sb sb
+git -C "$REPO" checkout -q main
+merge_ff feature/sa
+finish feature/sa
+[ "$CODE" = 0 ] || fail "$CASE: exit $CODE: $OUT"
+expect_out "main updated to $(git -C "$REPO" rev-parse --short main), local branch feature/sa deleted."
+expect_branches feature/sb
+on_origin feature/sb || fail "$CASE: origin/feature/sb is gone"
+on_origin feature/sa || fail "$CASE: origin/feature/sa is gone: the hosting deletes it, not finish-merge"
+
+# 9e. A batch that is not merged: the refusal deletes no task branch.
+CASE="batch-open"
+setup batchopen
+chain feature/oa main oa
+batch feature/night
+finish feature/night
+[ "$CODE" = 1 ] || fail "$CASE: exit $CODE: $OUT"
+expect_branches feature/night feature/oa
+on_origin feature/oa || fail "$CASE: origin/feature/oa is gone"
 
 # 10. Both layers keep the same finish-merge and the same /close.
 CASE="layers"
