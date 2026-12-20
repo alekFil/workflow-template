@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """Run one task card with /go in a sandbox and accept the result.
 
-    python3 .claude/scripts/runner.py <slug>
+    python3 .claude/scripts/runner.py <slug> [--base <branch>]
 
 The runner is a plain program, not an agent. It clones the repository into a
 sandbox, runs `claude -p "/go <slug> --runner"` there, checks the result in a fresh
 clone and brings the task branch back. With MERGE_MODE=pr it also pushes the branch
 and opens a pull request; it never merges.
+
+The task starts from the integration branch (main or dev), or from the branch named
+by --base: the branch of another task or an attempt. In the sandbox the integration
+branch points to the commit of the base, and the checks before the run take it.
+With MERGE_MODE=pr a base found on origin is also the target of the pull request.
 
 Settings in .claude/workflow.conf: RUNNER_CHECK (project check, a shell command),
 RUNNER_TIMEOUT (minutes, for the agent and for each check), RUNNER_ISOLATION (none or
@@ -130,6 +135,11 @@ GIT_LOCAL = (
     "GIT_COMMON_DIR",
     "GIT_OBJECT_DIRECTORY",
 )
+
+
+# A branch name the runner accepts for --base: no option, no ref path, no commit.
+BRANCH_PATTERN = r"[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*"
+COMMIT_PATTERN = r"[0-9a-f]{7,40}"
 
 
 class RunError(Exception):
@@ -688,9 +698,11 @@ def proxy_main():
 
 
 class Runner:
-    def __init__(self, slug):
+    def __init__(self, slug, base=None):
         self.slug = slug
         self.branch = f"feature/{slug}"
+        # The branch the task starts from; None – the integration branch.
+        self.base_name = base
         self.started = time.monotonic()
         self.agent_stopped = False
         self.check_logs = []
@@ -709,6 +721,7 @@ class Runner:
         self.result = {
             "status": "error",
             "task": slug,
+            "base": base,
             "branch": None,
             "commits": [],
             "pull_request": None,
@@ -952,7 +965,7 @@ class Runner:
         tree = found.out.strip() if found.code == 0 else None
         if not tree or blob(self.base, f"{RUNNER_DIR}/Dockerfile") is None:
             raise RunError(
-                f"{RUNNER_DIR}/Dockerfile is not in {self.target}: commit it or set RUNNER_IMAGE"
+                f"{RUNNER_DIR}/Dockerfile is not in {self.base_name}: commit it or set RUNNER_IMAGE"
             )
         self.image_name = f"workflow-runner:{tree[:12]}"
         old = inspect_image(self.image_name)
@@ -1068,6 +1081,16 @@ class Runner:
         self.base = rev(self.base_ref)
         if not self.base:
             raise RunError(f"the integration branch {self.target} does not exist")
+        # The integration branch as origin knows it (MERGE_MODE=local: as it is here).
+        self.integration = self.base
+        self.pr_target = self.target
+        if self.base_name in (None, self.target):
+            self.base_name = self.target
+        else:
+            self.find_base()
+        self.result["base"] = self.base_name
+        # Another branch than the integration one is the base.
+        self.other_base = self.base_name != self.target
 
         # Where the result of /close appears in the sandbox.
         if self.pull_request:
@@ -1082,7 +1105,7 @@ class Runner:
         self.conf = read_conf(text)
         for key in ("BRANCH_MODEL", "MERGE_MODE", "HOSTING"):
             if self.conf[key] != current[key]:
-                raise RunError(f"{key} differs between the working copy and {self.target}")
+                raise RunError(f"{key} differs between the working copy and {self.base_name}")
         if self.conf["PROFILE"] != "project" or self.conf["CODE_DIR"] != ".":
             raise RunError("only PROFILE=project is supported")
         try:
@@ -1107,6 +1130,37 @@ class Runner:
             if not self.hosting:
                 raise RunError("workflow.sh hosting gives no answer")
 
+    def find_base(self):
+        """The branch of --base: on origin first with MERGE_MODE=pr, then here."""
+        name = self.base_name
+        if self.pull_request:
+            heads = git("ls-remote", "origin", f"refs/heads/{name}").splitlines()
+            if any(line.split("\t")[-1] == f"refs/heads/{name}" for line in heads):
+                self.base_ref = f"refs/remotes/origin/{name}"
+                git("fetch", "-q", "origin", f"+refs/heads/{name}:{self.base_ref}")
+                self.base = rev(self.base_ref)
+                # A pull request on top of the pull request of the base.
+                self.pr_target = name
+                return
+        self.base_ref = f"refs/heads/{name}"
+        self.base = rev(self.base_ref)
+        if not self.base:
+            where = "on origin or here" if self.pull_request else "here"
+            if rev(f"refs/tags/{name}"):
+                raise RunError(f"the base {name} is a tag, not a branch")
+            raise RunError(f"the base branch {name} does not exist {where}")
+        if self.pull_request:
+            self.result["notes"].append(
+                f"the base {name} is not on origin: the pull request goes to"
+                f" {self.target} and carries the commits of the base"
+            )
+        elif git_try("merge-base", "--is-ancestor", self.integration, self.base).code != 0:
+            # `next` merges with --ff-only: it stops until the base is rebased.
+            self.result["notes"].append(
+                f"the base {name} does not contain {self.target}: rebase the task branch"
+                f" onto {self.target} before the command of next"
+            )
+
     def load_card(self):
         self.card = f"{self.conf['TASKS_DIR']}/{self.slug}.md"
         self.card_file = ROOT / self.card
@@ -1115,17 +1169,24 @@ class Runner:
         self.owner_commit = rev(f"refs/heads/{self.branch}")
         self.check_branch()
 
-        committed = blob(self.owner_commit or self.base, self.card)
+        # The card the sandbox starts with; a base without it takes the one of the
+        # integration branch.
+        in_sandbox = blob(self.owner_commit or self.base, self.card)
+        from_integration = not self.owner_commit and (in_sandbox is None or not self.other_base)
+        committed = blob(self.integration, self.card) if from_integration else in_sandbox
         # Only an uncommitted edit counts: a clean checkout may hold an older card
         # than the task branch with the plan.
         status = git("status", "--porcelain", "--untracked-files=all", "--", self.card)
         self.card_untracked = status.startswith("??")
         edited = self.card_file.read_bytes() if status and self.card_file.exists() else None
         self.card_content = committed if edited is None else edited
-        self.card_changed = self.card_content != committed
-        if self.card_changed and self.owner_commit:
+        # An edit of the working copy: clean_up() restores it after the delivery.
+        self.card_edited = self.card_content != committed
+        # The sandbox commits the card as the first commit of the task.
+        self.card_changed = self.card_content != in_sandbox
+        if self.card_edited and self.owner_commit:
             raise RunError(f"{self.card} has uncommitted edits, and {self.branch} exists")
-        if edited is None and not self.owner_commit and self.unpushed(self.card):
+        if edited is None and from_integration and self.unpushed(self.card):
             raise RunError(f"{self.card} has commits that are not on origin: push {self.target}")
         if self.card_content is None:
             raise RunError(f"no card {self.card}")
@@ -1148,6 +1209,9 @@ class Runner:
         path = f"{self.conf['TASKS_DIR']}/{name}.md"
         if blob(self.base, path) is not None:
             return True
+        # The base closed the task: the owner's copies of the card do not count.
+        if self.other_base:
+            return False
         if git("status", "--porcelain", "--", path).startswith(("??", "A")):
             return True
         return self.unpushed(path) and blob(f"refs/heads/{self.target}", path) is not None
@@ -1155,7 +1219,7 @@ class Runner:
     def unpushed(self, path):
         """Does the local integration branch change the file in commits the base lacks?"""
         local = rev(f"refs/heads/{self.target}")
-        return bool(local and git("rev-list", "-1", f"{self.base}..{local}", "--", path))
+        return bool(local and git("rev-list", "-1", f"{self.integration}..{local}", "--", path))
 
     def check_branch(self):
         if self.pull_request:
@@ -1171,6 +1235,10 @@ class Runner:
             return
         if self.checked_out():
             raise RunError(f"{self.branch} is checked out: switch to {self.target} first")
+        # The agent would work without the changes of the base.
+        contains = ("merge-base", "--is-ancestor", self.base, self.owner_commit)
+        if self.other_base and git_try(*contains).code != 0:
+            raise RunError(f"{self.branch} does not contain the base {self.base_name}")
         changed = git("diff", "--name-only", f"{self.base}...{self.owner_commit}")
         if set(changed.splitlines()) - {self.card}:
             raise RunError(f"{self.branch} already changes more than the card")
@@ -1451,7 +1519,7 @@ class Runner:
         if self.hosting == "gitlab":
             for option in (
                 "create",
-                f"target={self.target}",
+                f"target={self.pr_target}",
                 "remove_source_branch",
                 f"title={self.title}",
             ):
@@ -1472,7 +1540,7 @@ class Runner:
         if self.hosting == "github" and shutil.which("gh"):
             command = [
                 "gh", "pr", "create",
-                "--base", self.target, "--head", self.branch,
+                "--base", self.pr_target, "--head", self.branch,
                 "--title", self.title, "--body", self.description(),
             ]  # fmt: skip
             created = run(command, ROOT, NETWORK_TIMEOUT, git_env())
@@ -1486,6 +1554,9 @@ class Runner:
             # The hosting prints a link that creates the pull request.
             link = re.search(r"https?://\S+", pushed.err)
             note = f"{self.branch} is pushed, open the pull request by hand"
+            if self.pr_target != self.target:
+                # The link of the hosting targets the default branch, not the base.
+                note += f" with the target {self.pr_target}"
             self.result["notes"].append(f"{note}: {link.group(0)}" if link else note)
 
     def description(self):
@@ -1505,7 +1576,7 @@ class Runner:
     def clean_up(self):
         """Remove what is kept elsewhere: the card in the branch, the script in the log."""
         self.remove_clones()
-        if self.card_changed and self.same_as_before(self.card_file, self.card_content):
+        if self.card_edited and self.same_as_before(self.card_file, self.card_content):
             if self.card_untracked:
                 self.card_file.unlink()
             else:
@@ -1585,18 +1656,48 @@ def is_loopback(host):
         return False
 
 
+def base_refusal(name, task_branch):
+    """Why the value of --base is not a branch the run may start from, or None."""
+    if name.startswith("-"):
+        return f"{name!r}: a value that starts with '-' is not a branch"
+    if re.fullmatch(COMMIT_PATTERN, name):
+        return f"{name}: a commit is not accepted, name a branch"
+    if (
+        not re.fullmatch(BRANCH_PATTERN, name)
+        or ".." in name
+        or name.endswith((".", ".lock"))
+        or name.startswith("refs/")
+        or name == "HEAD"
+    ):
+        return f"{name!r} is not a branch name"
+    if name == task_branch:
+        return f"{name} is the branch of the task itself"
+    return None
+
+
 def main(arguments):
     if arguments == ["--proxy"]:
         proxy_main()
         return 0
-    if len(arguments) != 1 or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", arguments[0]):
-        print("Usage: python3 .claude/scripts/runner.py <slug>", file=sys.stderr)
+    usage = "Usage: python3 .claude/scripts/runner.py <slug> [--base <branch>]"
+    base = None
+    if len(arguments) == 3 and arguments[1] == "--base":
+        base = arguments[2]
+    elif len(arguments) != 1:
+        arguments = []
+    if not arguments or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", arguments[0]):
+        print(usage, file=sys.stderr)
+        return 2
+    # Before any git command: a value like "--upload-pack=..." must never reach git.
+    refusal = base_refusal(base, f"feature/{arguments[0]}") if base is not None else None
+    if refusal:
+        print(f"runner: --base {refusal}\n{usage}", file=sys.stderr)
         return 2
     for name in STOP_SIGNALS:
         # nohup ignores SIGHUP on purpose: keep that.
         if name != signal.SIGHUP or signal.getsignal(name) != signal.SIG_IGN:
             signal.signal(name, interrupt)
-    runner = Runner(arguments[0])
+    runner = Runner(arguments[0], base)
     try:
         runner.execute()
     except RunError as error:

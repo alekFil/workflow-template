@@ -38,6 +38,7 @@ priority: 1
 # Add a greeting
 """
 ACCEPT_TEXT = "grep -q hello greeting.txt\n"
+BASE = "feature/base"
 
 # Plays `claude`: does in the sandbox what /go and /close do, by FAKE_MODE.
 FAKE_CLAUDE = r'''#!/usr/bin/env python3
@@ -509,9 +510,9 @@ class RunnerTest(unittest.TestCase):
             (self.repo / "draft.txt").read_text(),
         )
 
-    def start(self, mode="", **env):
+    def start(self, mode="", args=(), **env):
         return subprocess.Popen(
-            [sys.executable, ".claude/scripts/runner.py", SLUG],
+            [sys.executable, ".claude/scripts/runner.py", SLUG, *args],
             cwd=self.repo, env={**self.env, "FAKE_MODE": mode, **env},
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
@@ -526,19 +527,36 @@ class RunnerTest(unittest.TestCase):
         self.assertIn(result, [json.loads(path.read_text()) for path in saved])
         return result
 
-    def run_runner(self, mode="", expect="finished", reason=None, **env):
+    def run_runner(self, mode="", expect="finished", reason=None, args=(), **env):
         before = self.owner_state()
-        result = self.finish(self.start(mode, **env))
+        result = self.finish(self.start(mode, args, **env))
         self.assertEqual(result["status"], expect, f"{result}\n{self.err}")
         if reason:
             self.assertIn(reason, result["reason"])
         self.assertEqual(self.owner_state(), before)
         return result
 
-    def assert_refused(self, reason, mode="", **env):
-        result = self.run_runner(mode, expect="error", reason=reason, **env)
+    def assert_refused(self, reason, mode="", args=(), **env):
+        result = self.run_runner(mode, expect="error", reason=reason, args=args, **env)
         self.assertFalse((self.state / "started").exists(), "the agent was started")
         return result
+
+    def make_base(self, name=BASE, push=True, change=None):
+        """A branch of another task from the integration branch: it adds base.txt."""
+        tree = self.tmp / f"base-{name.replace('/', '-')}"
+        self.git("worktree", "add", "-q", "-b", name, str(tree), self.target)
+        (tree / "base.txt").write_text("base\n")
+        if change:
+            change(tree)
+        self.git("add", "-A", cwd=tree)
+        self.git("commit", "-q", "-m", "feat: the base", cwd=tree)
+        self.git("worktree", "remove", str(tree))
+        if push:
+            self.git("push", "-q", "origin", name)
+        return self.git("rev-parse", name)
+
+    def remote_heads(self):
+        return self.git("ls-remote", "--heads", "origin")
 
     def wait_for_child(self):
         for _ in range(200):
@@ -653,6 +671,7 @@ class RunnerTest(unittest.TestCase):
                     self.make_repo(branches, merge)
                     result = self.run_runner()
                     self.assertEqual(result["branch"], BRANCH)
+                    self.assertEqual(result["base"], self.target)
                     self.assertEqual(self.git("show", f"{BRANCH}:greeting.txt"), "hello")
                     self.assertEqual(
                         self.git("merge-base", BRANCH, self.target),
@@ -746,6 +765,146 @@ class RunnerTest(unittest.TestCase):
         self.git("reset", "-q", "--soft", "HEAD~1")
         self.assertEqual(len(self.run_runner()["commits"]), 2)
         self.git("merge-base", "--is-ancestor", ahead, BRANCH)
+
+    # --- The base of the task ---
+
+    def test_base_on_origin(self):
+        """A pull request on top of the pull request of another task."""
+        for branches in ("trunk", "dev"):
+            with self.subTest(branches=branches):
+                self.setUp()
+                # Passes only where base.txt is: the check before the run takes the base.
+                self.make_repo(branches, check="test -f base.txt")
+                self.assert_refused("RUNNER_CHECK does not pass")
+                base = self.make_base()
+                heads = self.remote_heads()
+                result = self.run_runner(args=("--base", BASE))
+                self.assertEqual(result["base"], BASE)
+                self.assertEqual(result["checks"][1], {"name": "project", "before": 0, "after": 0})
+                self.git("merge-base", "--is-ancestor", base, BRANCH)
+                self.assertEqual(self.git("rev-list", "--count", f"{base}..{BRANCH}"), "2")
+                self.assertEqual(len(result["commits"]), 2)
+                self.assertNotIn("the base", " ".join(result["commits"]))
+                self.assertIn(f"--base\n{BASE}\n--head\n{BRANCH}", (self.state / "gh").read_text())
+                self.assertTrue(result["next"].endswith(f"finish-merge {BRANCH} {self.target}"))
+                self.assertEqual(result["notes"], [])
+                # The base stays where it was, here and on origin.
+                self.assertEqual(self.git("rev-parse", BASE), base)
+                pushed = self.remote_heads().replace(
+                    self.git("ls-remote", "origin", BRANCH) + "\n", ""
+                )
+                self.assertEqual(pushed, heads)
+
+    def test_local_base_in_pr_mode(self):
+        """An attempt kept only here: its pull request goes to the integration branch."""
+        self.make_repo()
+        base = self.make_base("attempt/add-greeting-1", push=False)
+        result = self.run_runner(args=("--base", "attempt/add-greeting-1"))
+        self.assertEqual(result["base"], "attempt/add-greeting-1")
+        self.assertEqual(len(result["commits"]), 2)
+        self.assertIn(f"--base\nmain\n--head\n{BRANCH}", (self.state / "gh").read_text())
+        self.assertIn("is not on origin", result["notes"][0])
+        self.git("fetch", "-q", "origin", BRANCH)
+        self.git("merge-base", "--is-ancestor", base, "FETCH_HEAD")
+        self.assertEqual(self.git("ls-remote", "origin", "attempt/add-greeting-1"), "")
+
+    def test_base_in_local_mode(self):
+        for branches in ("trunk", "dev"):
+            with self.subTest(branches=branches):
+                self.setUp()
+                self.make_repo(branches, "local", check="test -f base.txt")
+                base = self.make_base(push=False)
+                result = self.run_runner(args=("--base", BASE))
+                self.assertEqual(result["base"], BASE)
+                self.assertIsNone(result["pull_request"])
+                self.assertEqual(len(result["commits"]), 2)
+                self.assertEqual(self.git("rev-parse", BASE), base)
+                self.assertEqual(self.remote_heads().count("refs/heads/"), 1 + (branches == "dev"))
+                subprocess.run(
+                    ["bash", "-c", result["next"]], cwd=self.repo, env=self.env, check=True,
+                    capture_output=True,
+                )
+                self.assertEqual(self.git("show", f"{self.target}:base.txt"), "base")
+                self.assertEqual(self.git("show", f"{self.target}:greeting.txt"), "hello")
+                self.assertEqual(result["notes"], [])
+
+    def test_local_base_behind_the_integration_branch(self):
+        self.make_repo(merge="local")
+        self.make_base(push=False)
+        self.git("commit", "-q", "--allow-empty", "-m", "main moves on")
+        result = self.run_runner(args=("--base", BASE))
+        self.assertIn(f"{BASE} does not contain main", result["notes"][0])
+
+    def test_base_without_the_card(self):
+        """The card comes from the integration branch as the first commit of the task."""
+        self.make_repo()
+        self.make_base(change=lambda tree: (tree / CARD).unlink())
+        result = self.run_runner(args=("--base", BASE))
+        self.assertEqual((self.state / "card").read_text(), CARD_TEXT)
+        self.assertIn(f"docs: card {SLUG}", result["commits"][0])
+        self.assertEqual(len(result["commits"]), 3)
+        self.assertEqual(self.git("status", "--porcelain", CARD), "")
+        self.assertEqual(result["notes"], [])
+
+    def test_dependency_closed_in_base(self):
+        self.make_repo()
+        other = ".context/tasks/other.md"
+        (self.repo / CARD).write_text(CARD_TEXT.replace("priority: 1", "depends: other"))
+        (self.repo / other).write_text(CARD_TEXT)
+        self.git("add", CARD, other)
+        self.git("commit", "-q", "-m", "docs: cards")
+        self.git("push", "-q", "origin", "main")
+        self.make_base(change=lambda tree: (tree / other).unlink())
+        # The owner's main edits the card of the dependency and is not pushed.
+        (self.repo / other).write_text(CARD_TEXT + "more\n")
+        self.git("commit", "-q", "-m", "docs: other", other)
+        self.assert_refused("open tasks: other")
+        self.run_runner(args=("--base", BASE))
+
+    def test_base_is_the_integration_branch(self):
+        self.make_repo()
+        result = self.run_runner(args=("--base", "main"))
+        self.assertEqual(result["base"], "main")
+        self.assertEqual(len(result["commits"]), 2)
+        self.assertEqual(result["notes"], [])
+        self.check_next(result, "pr")
+
+    def test_base_on_gitlab(self):
+        self.make_repo(hosting="gitlab")
+        self.make_base()
+        self.git("config", "receive.advertisePushOptions", "true", cwd=self.remote)
+        hook = self.remote / "hooks/pre-receive"
+        hook.write_text('#!/bin/sh\nenv | grep ^GIT_PUSH_OPTION_ > "$FAKE_STATE/options"\n')
+        hook.chmod(0o755)
+        self.run_runner(args=("--base", BASE))
+        self.assertIn(f"merge_request.target={BASE}", (self.state / "options").read_text())
+
+    def test_base_refusals_before_git(self):
+        """A value that is not a branch name stops the runner before any git command."""
+        self.make_repo()
+        for value in ("--upload-pack=touch x", "-x", "0b1970d", "a" * 40, "refs/heads/main",
+                      "a..b", "HEAD", "x.lock", "bad name", BRANCH):
+            with self.subTest(value=value):
+                process = self.start(args=("--base", value))
+                out, err = process.communicate(timeout=30)
+                self.assertEqual(process.returncode, 2, err)
+                self.assertEqual(out, "")
+                self.assertIn("--base", err)
+        process = self.start(args=("--base",))
+        self.assertEqual(process.wait(timeout=30), 2)
+        self.assertFalse((self.state / "started").exists())
+        self.assertFalse((self.cache / "workflow-runner").exists())
+
+    def test_base_refusals(self):
+        self.make_repo()
+        result = self.assert_refused("feature/none does not exist", args=("--base", "feature/none"))
+        self.assertEqual(result["base"], "feature/none")
+        self.git("tag", "v1")
+        self.assert_refused("v1 is a tag", args=("--base", "v1"))
+        self.make_base()
+        # The owner's branch of the task, with the plan, from main: no changes of the base.
+        self.git("branch", BRANCH, "main")
+        self.assert_refused(f"does not contain the base {BASE}", args=("--base", BASE))
 
     def test_report_does_not_fit_the_encoding(self):
         self.make_repo()
