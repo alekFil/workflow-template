@@ -1,6 +1,6 @@
 ---
 title: "Runner требует git 2.40 или новее"
-status: next
+status: in-progress
 priority: 3
 created: 2026-12-20
 milestone: factory-remote
@@ -51,3 +51,50 @@ Runner проверяет версию git до прогона. Если git с�
 ## Вне задачи
 
 - Версия git в образе docker (`RUNNER_IMAGE`, `.claude/runner/Dockerfile`).
+
+## Plan
+
+### Context
+`run_checks()` и `commit_attempt()` защищают хост от атрибутов дерева агента через
+`GIT_ATTR_SOURCE`. Git старше 2.40 не знает эту переменную. Runner проверяет версию
+git хоста до всех остальных шагов.
+Depends on: –
+
+### What to implement
+1. В `runner.py` функция `git_version(text)` читает `(major, minor)` из вывода
+   `git version` регулярным выражением `git version (\d+)\.(\d+)`; иначе `None`.
+2. Функция `check_git()` кончается `RunError("git is not installed")`, если
+   `shutil.which("git")` не находит git. Иначе она запускает `git version` через
+   `run()` и кончается `RunError`, если git не ответил, вернул ненулевой код, вывод не читается или
+   версия меньше `(2, 40)`. Причина называет вывод git и минимальную версию 2.40.
+3. `Runner.execute()` вызывает `check_git()` первым шагом, до `lock()`.
+4. Копия в `template/.claude/scripts/runner.py`.
+5. Тесты в классе `RunnerTest` файла `scripts/tests/test_runner.py`: разбор строк `git_version` (суффиксы,
+   `2.45.GIT`, 3.x, 2.5, 2.100, мусор) и прогон с поддельным `git` в `PATH`: 2.39 и
+   нечитаемый вывод дают `error`, агент не запущен, ветки задачи нет ни в репозитории,
+   ни на `origin`; 2.39 с `--accept-only` дает `error`; 2.40.0 проходит. Поддельный
+   `git` лежит в отдельном каталоге и попадает только в `PATH` runner. Все команды,
+   кроме `git version`, он передает настоящему git.
+6. `SETUP.md`, раздел `## Prerequisites`: git 2.40 или новее для runner.
+   `template/WORKFLOW.md`, раздел `## Runner`: та же строка рядом с Python 3.9.
+
+### Files
+Edit:
+- `.claude/scripts/runner.py` – `git_version()`, `check_git()`, вызов в `execute()`
+- `template/.claude/scripts/runner.py` – копия
+- `scripts/tests/test_runner.py` – тесты `git_version`
+- `SETUP.md` – минимальная версия git
+- `template/WORKFLOW.md` – минимальная версия git
+
+### Constraints
+- Обычный прогон и `--accept-only` проверяют версию одинаково.
+- Git в образе docker не проверяется.
+- Причина ошибки не содержит исключения Python.
+
+### Verification
+- `python3 -m unittest -v -k git_version scripts/tests/test_runner.py` запускает не
+  меньше 2 тестов, все проходят.
+- `RUNNER_CHECK` из `.claude/workflow.conf` проходит целиком.
+- `diff .claude/scripts/runner.py template/.claude/scripts/runner.py` пуст.
+
+### Changes along the way
