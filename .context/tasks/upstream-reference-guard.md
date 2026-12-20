@@ -3,6 +3,7 @@ title: "Ссылки на чужие репозитории в pull request и �
 status: next
 priority: 6
 created: 2026-11-27
+milestone: template-base
 ---
 
 # Ссылки на чужие репозитории в pull request и коммитах

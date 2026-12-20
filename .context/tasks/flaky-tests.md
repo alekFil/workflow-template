@@ -22,7 +22,7 @@ milestone: factory-remote
    заводит карточкой с именем теста.
 3. `/retro` считает нестабильные тесты за период.
 
-Связано: `test-trust`, `accept-script-markers`, `runner-queue` (тесты падают под
+Связано: `test-trust`, `accept-script-markers`, `runner-shared-state` (тесты падают под
 общей нагрузкой).
 
 Готово, когда отчет агента с упавшим и прошедшим при повторе тестом называет этот

@@ -1,7 +1,7 @@
 ---
 title: "Жесткий контроль инвариантов через хуки"
 status: next
-priority: 1
+priority: 4
 created: 2026-11-26
 milestone: factory-remote
 ---

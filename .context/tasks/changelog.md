@@ -3,6 +3,7 @@ title: "Changelog версий шаблона"
 status: next
 priority: 4
 created: 2026-11-26
+milestone: template-base
 ---
 
 # Changelog версий шаблона
