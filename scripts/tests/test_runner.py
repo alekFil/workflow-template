@@ -11,6 +11,7 @@ import importlib.util
 import ipaddress
 import json
 import os
+import shlex
 import shutil
 import signal
 import socket
@@ -1275,6 +1276,71 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual((self.repo / ACCEPT).read_text(), "edited by the owner\n")
         self.assertTrue((self.repo / MARK).exists())
         self.assertIn("changed during the run", result["notes"][0])
+
+    def test_git_version_parse(self):
+        git_version = load_runner().git_version
+        cases = {
+            "git version 2.43.0\n": (2, 43),
+            "git version 2.39.5 (Apple Git-154)": (2, 39),
+            "git version 2.40.0.windows.1": (2, 40),
+            "git version 2.45.GIT": (2, 45),
+            "git version 3.0.0": (3, 0),
+            "git version 2.5.0": (2, 5),
+            "git version 2.100.1": (2, 100),
+            "": None,
+            "version 2.43.0": None,
+            "git version two": None,
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(git_version(text), expected)
+        minimum = load_runner().MIN_GIT
+        self.assertLess((2, 5), minimum)
+        # 2.40 knows `git check-attr --source`, but not GIT_ATTR_SOURCE.
+        self.assertLess((2, 40), minimum)
+        for passing in ((2, 41), (2, 45), (2, 100), (3, 0)):
+            self.assertGreaterEqual(passing, minimum)
+
+    def fake_git(self, output):
+        """A directory with a git that prints `output` for `git version` only."""
+        fake = self.tmp / "old-git"
+        fake.mkdir(exist_ok=True)
+        real = shutil.which("git", path=self.env["PATH"])
+        script = fake / "git"
+        script.write_text(
+            f'#!/bin/sh\nif [ "$1" = version ]; then printf %s {shlex.quote(output)}; exit 0; fi\n'
+            f'exec {shlex.quote(real)} "$@"\n'
+        )
+        script.chmod(0o755)
+        # Only for the runner: the helpers of the test keep the real git.
+        return f"{fake}{os.pathsep}{self.env['PATH']}"
+
+    def assert_no_task_branch(self):
+        self.assertEqual(self.git("branch", "--list", BRANCH), "")
+        self.assertNotIn(BRANCH, self.remote_heads())
+
+    def test_git_version_too_old(self):
+        self.make_repo()
+        path = self.fake_git("git version 2.40.0.windows.1\n")
+        result = self.assert_refused("needs git 2.41 or newer, found 'git version 2.40.0",
+                                     PATH=path)
+        self.assertIsNone(result["sandbox"])
+        self.assert_no_task_branch()
+        path = self.fake_git("git version 2.39.5 (Apple Git-154)\n")
+        self.assert_refused("needs git 2.41 or newer, found 'git version 2.39.5",
+                            args=("--accept-only",), PATH=path)
+        self.assert_no_task_branch()
+
+    def test_git_version_unreadable(self):
+        self.make_repo()
+        result = self.assert_refused("cannot read the version of git from 'git, but newer'",
+                                     PATH=self.fake_git("git, but newer\n"))
+        self.assertNotIn("Error", result["reason"])
+        self.assert_no_task_branch()
+
+    def test_git_version_minimum_passes(self):
+        self.make_repo()
+        self.run_runner(PATH=self.fake_git("git version 2.41.0\n"))
 
     def test_read_marks(self):
         read_marks = load_runner().read_marks
