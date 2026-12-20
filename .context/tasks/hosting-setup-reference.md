@@ -3,6 +3,7 @@ title: "SETUP.md: настройка веток на GitHub и GitLab"
 status: next
 priority: 16
 created: 2026-11-28
+milestone: template-base
 ---
 
 # SETUP.md: настройка веток на GitHub и GitLab
@@ -16,3 +17,10 @@ created: 2026-11-28
 `.context/discussions/2026-12-18-roadmap.md`, раздел «hosting-setup-reference».
 
 Связано: `pr-tool`.
+
+## Из пилота лидеров (`pilot-open-findings`, 2026-12-20)
+
+Текст находок перенесен без изменений, номера исходные.
+
+9. Новый проект в GitLab: напомнить владельцу о fast-forward merge и удалении
+   ветки до первого MR.

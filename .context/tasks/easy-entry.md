@@ -3,6 +3,7 @@ title: "Легкий вход: минимальный путь в README и ус
 status: next
 priority: 12
 created: 2026-11-27
+milestone: template-base
 ---
 
 # Легкий вход: минимальный путь в README и установка по умолчанию

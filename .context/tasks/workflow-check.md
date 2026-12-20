@@ -3,6 +3,7 @@ title: "workflow.sh check: перечни скиллов и совпадение
 status: next
 priority: 3
 created: 2026-12-12
+milestone: template-base
 ---
 
 # workflow.sh check: перечни скиллов и совпадение слоев

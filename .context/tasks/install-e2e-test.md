@@ -3,6 +3,7 @@ title: "Проверить установку через curl из SETUP.md"
 status: next
 priority: 2
 created: 2026-11-26
+milestone: template-base
 ---
 
 # Проверить установку через curl из SETUP.md

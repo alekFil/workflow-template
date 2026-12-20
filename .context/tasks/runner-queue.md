@@ -1,6 +1,6 @@
 ---
 title: "Очередь Runner на общий сервер"
-status: next
+status: rejected
 priority: 3
 created: 2026-12-20
 milestone: factory-remote
@@ -34,3 +34,8 @@ milestone: factory-remote
 
 Готово, когда 2 Runner двух проектов, запущенные одновременно, проходят проверки по
 очереди, а журнал второго показывает ожидание.
+
+## Reason
+
+2026-12-20, `/roadmap`: merged into `runner-shared-state` – одна тема общего
+сервера, одна правка runner.

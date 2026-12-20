@@ -3,6 +3,7 @@ title: "Учебный режим contribution: один remote вместо д�
 status: next
 priority: 9
 created: 2026-11-27
+milestone: template-base
 ---
 
 # Учебный режим contribution: один remote вместо двух
