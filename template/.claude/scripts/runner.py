@@ -1339,7 +1339,9 @@ class Runner:
             # The index and the excluded files of the clone are data, not commands.
             for path in (git_dir / "index", *git_dir.glob("sharedindex.*")):
                 if path.is_file():
-                    shutil.copyfile(path, scratch / path.name)
+                    # copy2 keeps the time of the index: without it git trusts an entry
+                    # written in the same second as the file and misses the change.
+                    shutil.copy2(path, scratch / path.name)
             if (common / "info/exclude").is_file():
                 # A template of `git init` without info/ leaves no such folder.
                 (scratch / "info").mkdir(exist_ok=True)
