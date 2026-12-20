@@ -4,3 +4,4 @@
 .env
 .context/status.md
 .context/tasks/*.accept.sh
+.context/tasks/*.accept.ok

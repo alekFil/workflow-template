@@ -18,6 +18,10 @@
 #   workflow.sh update [--yes]
 #                           update the workflow files from the template: runs
 #                           install.sh of main (WT_REF, WT_SOURCE as for install.sh)
+#   workflow.sh accept-ok <slug>
+#                           mark <TASKS_DIR>/<slug>.accept.sh as checked by the second
+#                           opinion: <slug>.accept.ok holds its SHA-256; the runner
+#                           runs only a marked script
 #
 # Settings come from .claude/workflow.conf (shell syntax) at the repository root.
 # Generated files are never edited by hand: on a merge conflict, rerun the command.
@@ -404,6 +408,27 @@ update() {
     return "$rc"
 }
 
+accept_ok() {
+    local slug="${1:-}" script hash
+    if ! [[ "$slug" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+        echo "Usage: workflow.sh accept-ok <slug>" >&2
+        exit 2
+    fi
+    script="$TASKS_DIR/$slug.accept.sh"
+    if [ ! -f "$script" ]; then
+        echo "No $script: nothing to mark." >&2
+        exit 1
+    fi
+    if command -v sha256sum >/dev/null 2>&1; then
+        hash=$(sha256sum < "$script")
+    else
+        hash=$(shasum -a 256 < "$script")
+    fi
+    hash=${hash%% *}
+    printf '%s  %s\n' "$hash" "$slug.accept.sh" > "$TASKS_DIR/$slug.accept.ok"
+    echo "$TASKS_DIR/$slug.accept.ok: $hash"
+}
+
 need_branches() {
     if [ $# -ne 3 ]; then
         echo "Usage: workflow.sh $1 <branch> <target>"
@@ -426,8 +451,10 @@ case "${1:-}" in
     done) done_tasks ;;
     bootstrap) bootstrap ;;
     update) shift; update "$@" ;;
+    accept-ok) accept_ok "${2:-}" ;;
     *)
-        sed -n '2,23p' "$SCRIPT" | sed 's/^# \{0,1\}//'
+        # The header comment: from line 2 to the first line without "#".
+        awk 'NR > 1 && !/^#/ { exit } NR > 1' "$SCRIPT" | sed 's/^# \{0,1\}//'
         exit 1
         ;;
 esac

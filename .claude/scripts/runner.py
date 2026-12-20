@@ -25,6 +25,20 @@ docker) and RUNNER_IMAGE (the image for docker; empty – the image the runner b
 from .claude/runner/Dockerfile). An optional <TASKS_DIR>/<slug>.accept.sh checks one
 task; it must fail before the run.
 
+The script runs only with its mark <TASKS_DIR>/<slug>.accept.ok, written by
+`workflow.sh accept-ok <slug>` after the second opinion: the first word of the mark is
+the SHA-256 of the script. No mark or another hash – status accept-unreviewed, no
+agent. After `finished` the runner removes the mark with the script.
+
+A check line of the script output (stdout or stderr) reads `OK [new] <text>` or
+`FAIL [keep] <text>`: [new] must appear – it fails before the run and passes after;
+[keep] must stay – it passes before and after. A script that prints check lines must,
+before the run, fail some [new] line, fail no [keep] line and exit non-zero, otherwise
+the status is accept-broken and the agent does not start. After the run it passes
+only with exit code 0 and no FAIL line. `failed` of the task check in the result
+lists the texts of the failed lines by stage. A script without check lines is judged
+by its exit code alone.
+
 With RUNNER_ISOLATION=docker the agent and every check run in containers that see only
 the clones of the run. RUNNER_NETWORK=open puts them in the Docker network NETWORK;
 allowlist (the default) puts them in an internal network of the run, where the proxy
@@ -149,6 +163,8 @@ INSPECTED = "refs/inspected/tip"
 # A branch name the runner accepts for --base: no option, no ref path, no commit.
 BRANCH_PATTERN = r"[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*"
 COMMIT_PATTERN = r"[0-9a-f]{7,40}"
+# A check line of the acceptance script: the result, the marker, the text.
+MARK_LINE = re.compile(r"(OK|FAIL) \[(new|keep)\] (.*)")
 
 
 class RunError(Exception):
@@ -398,6 +414,19 @@ def inspect_image(name):
     command = ["docker", "image", "inspect", "--format", "{{.Id}} {{.Created}}", name]
     fields = run(command, ROOT, NETWORK_TIMEOUT).out.split()
     return (fields[0], fields[1] if len(fields) > 1 else "") if fields else None
+
+
+def read_marks(text):
+    """The texts of failed check lines by marker; None when there is no check line."""
+    marks = None
+    for line in text.splitlines():
+        found = MARK_LINE.fullmatch(line)
+        if not found:
+            continue
+        marks = marks or {"new": [], "keep": []}
+        if found[1] == "FAIL":
+            marks[found[2]].append(found[3].strip())
+    return marks
 
 
 def card_fields(content):
@@ -725,6 +754,8 @@ class Runner:
         self.check_logs = []
         # The acceptance script, read by load_checks().
         self.accept = None
+        # read_marks() of the task check by stage; a stage not run has no key.
+        self.marks = {}
         self.token = None
         self.image = None
         self.image_name = None
@@ -1489,13 +1520,31 @@ class Runner:
         # In memory only until the agent is stopped: it could read or edit a copy.
         self.accept = self.accept_file.read_bytes() if self.accept_file.exists() else None
         # The task check first: it is usually faster, and a refusal comes sooner.
-        for name, source in (("task", self.accept), ("project", self.conf["RUNNER_CHECK"])):
-            if source:
-                self.result["checks"].append({"name": name, "before": None, "after": None})
+        if self.accept:
+            self.result["checks"].append(
+                {"name": "task", "before": None, "after": None, "failed": None}
+            )
+        if self.conf["RUNNER_CHECK"]:
+            self.result["checks"].append({"name": "project", "before": None, "after": None})
         if not self.result["checks"]:
             raise RunError(f"nothing to accept with: no RUNNER_CHECK, no {self.accept_file.name}")
         if self.accept_only and self.accept is None:
             raise RunError(f"--accept-only checks a script: no {self.accept_file.name}")
+        self.mark_file = self.accept_file.with_name(f"{self.slug}.accept.ok")
+        if self.accept is not None:
+            self.check_mark()
+
+    def check_mark(self):
+        """The script runs only as it was after the second opinion."""
+        hint = f"run .claude/scripts/workflow.sh accept-ok {self.slug} after the second opinion"
+        if not self.mark_file.exists():
+            raise RunError(f"no {self.mark_file.name}: {hint}", "accept-unreviewed")
+        words = self.mark_file.read_text(encoding="utf-8", errors="replace").split()
+        if not words or words[0].lower() != hashlib.sha256(self.accept).hexdigest():
+            raise RunError(
+                f"{self.accept_file.name} changed after {self.mark_file.name}: {hint}",
+                "accept-unreviewed",
+            )
 
     def run_check(self, check, checkout, stage):
         log(f"{check['name']} check, {stage} the run")
@@ -1512,6 +1561,9 @@ class Runner:
             done = run(command, checkout, self.timeout, env, name)
         check[stage] = "timeout" if done.code is None else done.code
         self.check_logs.append((f"check-{check['name']}-{stage}.log", done.out + done.err))
+        if check["name"] == "task":
+            self.marks[stage] = read_marks(f"{done.out}\n{done.err}")
+            check["failed"] = self.failed_lines()
         if name and done.code == DOCKER_FAILED:
             # Not a verdict of the check: it did not run.
             raise RunError(f"docker cannot run the {check['name']} check: see its log")
@@ -1530,16 +1582,39 @@ class Runner:
         finally:
             shutil.rmtree(checkout, ignore_errors=True)
 
-    @staticmethod
-    def judge_before(check, code):
+    def failed_lines(self):
+        """`failed` of the task check: None for a script without check lines."""
+        if not any(self.marks.values()):
+            return None
+        return {
+            stage: (self.marks[stage] or {"new": [], "keep": []}) if stage in self.marks else None
+            for stage in ("before", "after")
+        }
+
+    def judge_before(self, check, code):
         """A check that cannot tell the base from the result proves nothing."""
         if check["name"] == "project":
             if code != 0:
                 raise RunError(f"RUNNER_CHECK does not pass before the run ({code})")
-        elif code == 0:
-            raise RunError("the task check passes before the run, so it proves nothing")
-        elif code in ("timeout", 126, 127):
+            return
+        if code in ("timeout", 126, 127):
             raise RunError(f"the task check cannot run ({code})")
+        marks = self.marks.get("before")
+        if marks is None:
+            if code == 0:
+                raise RunError("the task check passes before the run, so it proves nothing")
+            return
+        if marks["keep"]:
+            raise RunError(
+                "[keep] lines fail before the run: " + "; ".join(marks["keep"]), "accept-broken"
+            )
+        if not marks["new"]:
+            raise RunError("no [new] line fails before the run", "accept-broken")
+        if code == 0:
+            raise RunError(
+                "the task check exits with 0 before the run, though [new] lines fail",
+                "accept-broken",
+            )
 
     # --- The agent ---
 
@@ -1716,7 +1791,12 @@ class Runner:
 
     def accept_result(self):
         self.run_checks(self.source, self.tip, "after")
-        failed = [c["name"] for c in self.result["checks"] if c["after"] != 0]
+        failed = []
+        for check in self.result["checks"]:
+            lines = (check.get("failed") or {}).get("after") or {"new": [], "keep": []}
+            texts = [f"[{mark}] {text}" for mark in ("new", "keep") for text in lines[mark]]
+            if check["after"] != 0 or texts:
+                failed.append(f"{check['name']} ({'; '.join(texts)})" if texts else check["name"])
         if failed:
             raise RunError(f"failed checks: {', '.join(failed)}", "check-failed")
 
@@ -1844,6 +1924,8 @@ class Runner:
                 git("restore", "--staged", "--worktree", "--", self.card)
         if self.accept is not None and self.same_as_before(self.accept_file, self.accept):
             self.accept_file.unlink()
+            # The mark of a removed script marks nothing.
+            self.mark_file.unlink(missing_ok=True)
 
     def same_as_before(self, path, content):
         if path.exists() and path.read_bytes() == content:

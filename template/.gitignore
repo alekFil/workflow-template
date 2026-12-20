@@ -4,5 +4,6 @@
 .env
 .context/status.md
 .context/tasks/*.accept.sh
+.context/tasks/*.accept.ok
 run/*.log
 run/logs/
