@@ -1,6 +1,6 @@
 ---
 title: "Runner читает строки проверки «до»: сломанный скрипт приемки не запускает агента"
-status: next
+status: in-progress
 priority: 3
 created: 2026-12-19
 milestone: factory-remote
@@ -144,3 +144,93 @@ Runner останавливается до запуска агента со ст
   после прогона, публичный контракт, пороги.
 - Хуки, которые запрещают правку скрипта (`hook-enforcement`).
 - Кэш проверок «до» (`runner-check-cache`).
+
+## Plan
+
+### Context
+
+Runner (`.claude/scripts/runner.py`) судит скрипт приемки только по коду выхода.
+Задача добавляет строки проверки с маркерами `[new]` и `[keep]`, статус
+`accept-broken` для сломанного скрипта, метку `<slug>.accept.ok` и статус
+`accept-unreviewed` для скрипта без второго мнения.
+Depends on: `runner-accept-only` (закрыта).
+
+### What to implement
+
+1. `runner.py`: функция `read_marks(text)` читает строки вида
+   `^(OK|FAIL) \[(new|keep)\] (.*)$` из stdout и stderr. Результат – `None`, если
+   строк нет, иначе `{"new": [...], "keep": [...]}` с текстом упавших строк без
+   пробелов по краям.
+2. `runner.py`: `run_check` для проверки `task` хранит результат `read_marks` по
+   этапам в `self.marks`. Поле `failed` проверки `task` всегда есть: `null` для
+   скрипта без маркеров; иначе по этапам, этап без запуска – `null`, этап без строк –
+   пустые списки.
+3. `runner.py`: `judge_before` для скрипта с маркерами. Сначала таймаут и коды 126,
+   127 – `error`, как сейчас. Потом `accept-broken`, если упала строка `[keep]`
+   (`reason` называет тексты), если не упала ни одна строка `[new]`, или если код
+   выхода 0. `judge_before` становится методом экземпляра.
+4. `runner.py`: `accept_result` для скрипта с маркерами принимает проверку `task`
+   только при коде 0 и без строк `FAIL`. `reason` `check-failed` добавляет тексты
+   упавших строк.
+5. `runner.py`: `load_checks` при наличии скрипта читает `<slug>.accept.ok` и
+   сверяет первое слово с SHA-256 байтов скрипта. Нет метки или хеш другой –
+   `RunError(..., "accept-unreviewed")`, агент не запускается. Режим
+   `--accept-only` проверяет так же.
+6. `runner.py`: `clean_up` после `finished` удаляет метку вместе со скриптом. Если
+   скрипт изменился во время прогона, скрипт и метка остаются.
+7. `workflow.sh`: команда `accept-ok <slug>` пишет `<TASKS_DIR>/<slug>.accept.ok`
+   в формате `sha256sum`; без скрипта – код 1; slug вне `[a-z0-9-]` – код 2.
+   `sha256sum`, иначе `shasum -a 256`. Справка неизвестной команды печатает шапку
+   файла до первой строки без `#`, а не жестким диапазоном `sed -n '2,23p'`.
+8. Копии в `template/.claude/scripts/` одинаковы с корнем.
+9. Тесты в `scripts/tests/test_runner.py`: хелпер `write_accept` пишет скрипт и
+   метку через `workflow.sh accept-ok`. Все записи `ACCEPT` в тестах идут через
+   `write_accept`, кроме тех, что проверяют отсутствие метки. `.gitignore` фикстуры
+   получает строку `.context/tasks/*.accept.ok`. Проверки в тестах получают поле
+   `failed`. Новые тесты: команда `accept-ok`, `accept-unreviewed` (нет метки,
+   другой хеш, режим `--accept-only`), маркеры в `finished`, `accept-broken` (упал
+   `[keep]`, не упал `[new]`, код 0, режим `--accept-only`), `check-failed` по строке
+   `FAIL` при коде 0, строки в stderr, скрипт изменен во время прогона (скрипт и
+   метка остались), юнит-тест
+   `read_marks`.
+10. Документы: описание в начале `runner.py` и `workflow.sh`, раздел «Runner» в
+    `template/WORKFLOW.md`, `/lead` (Acceptance rules, шаг 5, After `check-failed`),
+    `artifacts.md`, `/retro`, `.gitignore` обоих слоев.
+
+### Files
+
+Edit:
+
+- `.claude/scripts/runner.py`, `template/.claude/scripts/runner.py` – маркеры,
+  метка, статусы
+- `.claude/scripts/workflow.sh`, `template/.claude/scripts/workflow.sh` – команда
+  `accept-ok`
+- `scripts/tests/test_runner.py` – тесты
+- `template/WORKFLOW.md` – раздел «Runner»
+- `.claude/skills/lead/SKILL.md`, `template/.claude/skills/lead/SKILL.md`
+- `.claude/rules/artifacts.md`, `template/.claude/rules/artifacts.md`
+- `.claude/skills/retro/SKILL.md`, `template/.claude/skills/retro/SKILL.md`
+- `.gitignore`, `template/.gitignore`
+
+### Constraints
+
+- Obvious bug or tech debt directly on the path: fix and document in "Changes along
+  the way".
+- Скрипт без маркеров: поведение по коду выхода не меняется.
+- Правила лидера из карточки `lead-accept-rules` вне задачи.
+- Проверка `project` не получает поле `failed`.
+
+### Verification
+
+- `python3 scripts/tests/test_runner.py` проходит.
+- `RUNNER_CHECK` из `.claude/workflow.conf` проходит целиком.
+- `diff` корня и `template/` для `runner.py` и `workflow.sh` пуст.
+- `grep -rn '—'` по измененным файлам пуст.
+- `bash .claude/scripts/workflow.sh` печатает строку `accept-ok` и последнюю строку
+  шапки («Generated files are never edited by hand...»).
+- `git check-ignore .context/tasks/x.accept.ok` проходит; `template/.gitignore`
+  содержит ту же строку.
+
+### Changes along the way
+
+- –
