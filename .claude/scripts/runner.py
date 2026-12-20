@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Run one task card with /go in a sandbox and accept the result.
 
-    python3 .claude/scripts/runner.py <slug> [--base <branch> | --accept-only]
+    python3 .claude/scripts/runner.py <slug> [--base <branch> | --accept-only] [--no-pr]
 
 The runner is a plain program, not an agent. It clones the repository into a
 sandbox, runs `claude -p "/go <slug> --runner"` there, checks the result in a fresh
 clone and brings the task branch back. With MERGE_MODE=pr it also pushes the branch
-and opens a pull request; it never merges.
+and opens a pull request; it never merges. --no-pr pushes the branch without a pull
+request: a task of a batch, whose branch the next task takes as --base. With
+MERGE_MODE=local nothing is pushed, and --no-pr changes nothing.
 
 The task starts from the integration branch (main or dev), or from the branch named
 by --base: the branch of another task or an attempt. In the sandbox the integration
@@ -780,13 +782,15 @@ def proxy_main():
 
 
 class Runner:
-    def __init__(self, slug, base=None, accept_only=False):
+    def __init__(self, slug, base=None, accept_only=False, no_pr=False):
         self.slug = slug
         self.branch = f"feature/{slug}"
         # The branch the task starts from; None – the integration branch.
         self.base_name = base
         # No agent: the checks of the finished branch of a kept sandbox.
         self.accept_only = accept_only
+        # MERGE_MODE=pr: push the task branch, open no pull request.
+        self.no_pr = no_pr
         self.started = time.monotonic()
         self.agent_stopped = False
         self.check_logs = []
@@ -811,6 +815,7 @@ class Runner:
             "task": slug,
             "mode": "accept-only" if accept_only else "agent",
             "base": base,
+            "no_pr": no_pr,
             # The base commit as the runner saw it: --accept-only trusts only this.
             "base_commit": None,
             "branch": None,
@@ -1269,16 +1274,21 @@ class Runner:
                 raise RunError(f"the base {name} is a tag, not a branch")
             raise RunError(f"the base branch {name} does not exist {where}")
         if self.pull_request:
-            self.result["notes"].append(
-                f"the base {name} is not on origin: the pull request goes to"
-                f" {self.target} and carries the commits of the base"
-            )
+            self.result["notes"].append(self.local_base_note(name))
         elif git_try("merge-base", "--is-ancestor", self.integration, self.base).code != 0:
             # `next` merges with --ff-only: it stops until the base is rebased.
             self.result["notes"].append(
                 f"the base {name} does not contain {self.target}: rebase the task branch"
                 f" onto {self.target} before the command of next"
             )
+
+    def local_base_note(self, name):
+        if self.no_pr:
+            return f"the base {name} is not on origin: the pushed branch carries its commits"
+        return (
+            f"the base {name} is not on origin: the pull request goes to"
+            f" {self.target} and carries the commits of the base"
+        )
 
     # --- The sandbox of an earlier run (--accept-only) ---
 
@@ -1334,10 +1344,7 @@ class Runner:
             if self.on_origin(self.base_name):
                 self.pr_target = self.base_name
             else:
-                self.result["notes"].append(
-                    f"the base {self.base_name} is not on origin: the pull request goes to"
-                    f" {self.target} and carries the commits of the base"
-                )
+                self.result["notes"].append(self.local_base_note(self.base_name))
 
     # --- Reading the sandbox ---
     # The agent writes the settings, the attributes, the hooks and the refs of the
@@ -1908,7 +1915,10 @@ class Runner:
         self.result["commits"] = git(
             "log", "--reverse", "--format=%h %s", f"{self.base}..{self.tip}"
         ).splitlines()
-        if self.pull_request:
+        if self.pull_request and self.no_pr:
+            # A task of a batch: the pull request of the batch branch finishes it.
+            self.push_branch()
+        elif self.pull_request:
             self.open_pull_request()
             self.result["next"] = (
                 f".claude/scripts/workflow.sh finish-merge {self.branch} {self.target}"
@@ -1919,16 +1929,8 @@ class Runner:
                 f" && git branch -d {self.branch}"
             )
 
-    def open_pull_request(self):
-        options = []
-        if self.hosting == "gitlab":
-            for option in (
-                "create",
-                f"target={self.pr_target}",
-                "remove_source_branch",
-                f"title={self.title}",
-            ):
-                options += ["-o", f"merge_request.{option}"]
+    def push_branch(self, options=()):
+        """Push the task branch to origin; the push output of the hosting."""
         # The empty lease: the push is refused if the branch has appeared on origin.
         ref = f"refs/heads/{self.branch}"
         pushed = git_try(
@@ -1940,8 +1942,20 @@ class Runner:
         if pushed.code != 0:
             raise RunError(f"{self.branch} is here, but not pushed: {pushed.err.strip()[-500:]}")
         log(f"{self.branch} is pushed")
+        return pushed.err
 
-        answer = pushed.err
+    def open_pull_request(self):
+        options = []
+        if self.hosting == "gitlab":
+            for option in (
+                "create",
+                f"target={self.pr_target}",
+                "remove_source_branch",
+                f"title={self.title}",
+            ):
+                options += ["-o", f"merge_request.{option}"]
+        pushed = self.push_branch(options)
+        answer = pushed
         if self.hosting == "github" and shutil.which("gh"):
             command = [
                 "gh", "pr", "create",
@@ -1957,7 +1971,7 @@ class Runner:
             self.result["pull_request"] = opened.group(0)
         else:
             # The hosting prints a link that creates the pull request.
-            link = re.search(r"https?://\S+", pushed.err)
+            link = re.search(r"https?://\S+", pushed)
             note = f"{self.branch} is pushed, open the pull request by hand"
             if self.pr_target != self.target:
                 # The link of the hosting targets the default branch, not the base.
@@ -2398,13 +2412,17 @@ def main(arguments):
         proxy_main()
         return 0
     usage = (
-        "Usage: python3 .claude/scripts/runner.py <slug> [--base <branch> | --accept-only]"
+        "Usage: python3 .claude/scripts/runner.py <slug>"
+        " [--base <branch> | --accept-only] [--no-pr]"
     )
     base = None
     accept_only = False
+    no_pr = False
     options = arguments[1:]
     while options:
-        if options[0] == "--accept-only" and not accept_only:
+        if options[0] == "--no-pr" and not no_pr:
+            no_pr, options = True, options[1:]
+        elif options[0] == "--accept-only" and not accept_only:
             accept_only, options = True, options[1:]
         elif options[0] == "--base" and len(options) > 1 and base is None:
             base, options = options[1], options[2:]
@@ -2431,7 +2449,7 @@ def main(arguments):
     ]
     for name in caught:
         signal.signal(name, interrupt)
-    runner = Runner(arguments[0], base, accept_only)
+    runner = Runner(arguments[0], base, accept_only, no_pr)
     try:
         runner.execute()
     except RunError as error:

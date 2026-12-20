@@ -2627,6 +2627,80 @@ class RunnerTest(unittest.TestCase):
 
     # --- Delivery ---
 
+    # --- A task of a batch: push without a pull request ---
+
+    def assert_pushed_without_pr(self, result):
+        self.assertTrue(result["no_pr"])
+        self.assertIsNone(result["pull_request"])
+        self.assertIsNone(result["next"])
+        self.assertFalse((self.state / "gh").exists(), "gh was called")
+        self.assertEqual(
+            self.git("ls-remote", "origin", BRANCH).split()[0], self.git("rev-parse", BRANCH)
+        )
+        self.assertEqual(result["notes"], [])
+
+    def test_no_pr(self):
+        for hosting in ("github", "gitlab"):
+            with self.subTest(hosting=hosting):
+                self.setUp()
+                self.make_repo(hosting=hosting)
+                self.git("config", "receive.advertisePushOptions", "true", cwd=self.remote)
+                hook = self.remote / "hooks/pre-receive"
+                hook.write_text(
+                    '#!/bin/sh\nenv | grep ^GIT_PUSH_OPTION_ > "$FAKE_STATE/options" || true\n'
+                    "echo https://gitlab.com/owner/repo/-/merge_requests/3 >&2\n"
+                )
+                hook.chmod(0o755)
+                result = self.run_runner(args=("--no-pr",))
+                self.assert_pushed_without_pr(result)
+                self.assertNotIn("merge_request", (self.state / "options").read_text())
+                self.assertEqual(len(result["commits"]), 2)
+
+    def test_no_pr_chain(self):
+        """The second task of a batch starts from the pushed branch of the first."""
+        self.make_repo()
+        base = self.make_base()
+        result = self.run_runner(args=("--no-pr", "--base", BASE))
+        self.assert_pushed_without_pr(result)
+        self.assertEqual(result["base"], BASE)
+        self.git("merge-base", "--is-ancestor", base, BRANCH)
+        self.assertEqual(self.git("rev-parse", BASE), base)
+
+    def test_no_pr_local_base(self):
+        self.make_repo()
+        self.make_base(push=False)
+        result = self.run_runner(args=("--base", BASE, "--no-pr"))
+        note = f"the base {BASE} is not on origin: the pushed branch carries its commits"
+        self.assertEqual(result["notes"], [note])
+        self.assertIsNone(result["pull_request"])
+        self.assertFalse((self.state / "gh").exists(), "gh was called")
+        self.assertEqual(self.git("ls-remote", "--heads", "origin", BASE), "")
+
+    def test_no_pr_accept_only(self):
+        self.make_repo()
+        self.fail_by_the_script(args=("--no-pr",))
+        result = self.run_runner("logged-out", args=("--accept-only", "--no-pr"))
+        self.assertEqual(result["mode"], "accept-only")
+        self.assert_pushed_without_pr(result)
+
+    def test_no_pr_in_local_mode(self):
+        """With MERGE_MODE=local nothing is pushed: the key changes nothing."""
+        self.make_repo(merge="local")
+        result = self.run_runner(args=("--no-pr",))
+        self.assertIsNone(result["pull_request"])
+        self.assertEqual(self.git("ls-remote", "origin", BRANCH), "")
+        self.assertTrue(result["next"].startswith(f"git switch {self.target}"))
+
+    def test_no_pr_refusals(self):
+        self.make_repo()
+        for args in (("--no-pr", "--no-pr"), ("--no-pr", "--base")):
+            with self.subTest(args=args):
+                process = self.start(args=args)
+                out, err = process.communicate(timeout=30)
+                self.assertEqual(process.returncode, 2, err)
+                self.assertEqual(out, "")
+                self.assertIn("[--no-pr]", err)
+
     def test_push_fails(self):
         self.make_repo()
         hook = self.remote / "hooks/pre-receive"
