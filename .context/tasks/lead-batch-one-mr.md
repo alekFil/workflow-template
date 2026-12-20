@@ -1,6 +1,6 @@
 ---
 title: "Пакет задач в /lead: цепочка веток и один MR"
-status: next
+status: in-progress
 priority: 5
 created: 2026-12-19
 milestone: factory-remote
@@ -112,3 +112,70 @@ depends: runner-base
 - Очередь задач в самом Runner (`runner-queue`).
 - Слияние pull request и push `main`.
 - Профиль `contribution` на GitLab (`pr-tool`).
+
+## Plan
+
+### Context
+
+Пакет задач в `/lead`: задачи идут цепочкой веток через Runner, в конце один pull
+request. Runner получает ключ `--no-pr`, `finish-merge` удаляет ветки задач пакета.
+Depends on: `runner-base` (ключ `--base`, закрыта).
+
+### What to implement
+
+1. `runner.py`: ключ `--no-pr`. Разбор аргументов: ключ один раз, в любом порядке с
+   `--base` и `--accept-only`. `Runner(..., no_pr)`, поле результата `no_pr`.
+   `deliver()` при `MERGE_MODE=pr` и `--no-pr` вызывает только push ветки без опций
+   `merge_request.*`, `gh` не вызывается, `pull_request` – `null`, `next` – `null`.
+   Push выносится из `open_pull_request()` в отдельный метод `push_branch()`.
+   С `MERGE_MODE=local` ключ ничего не меняет. Строка usage и docstring.
+2. `workflow.sh`: функция `task_slugs` выдает slug из `Closes-Task` коммитов ветки,
+   которых нет в target (логика из `task_attempts`). `finish_merge` до удаления
+   ветки пакета собирает ветки задач: `feature/<slug>` каждого slug, кроме самой
+   ветки. Локальная ветка удаляется `-D`, если ее вершина входит в ветку пакета.
+   Ветка на `origin` удаляется push с `--force-with-lease=<ref>:<sha>`, если ее
+   вершина входит в ветку пакета. Остальные ветки остаются, вывод их называет.
+   Заголовок скрипта описывает новое поведение.
+3. `/lead` обоих слоев: раздел `## Batch` по пунктам карточки и решениям
+   2026-12-20: цепочка `--base <предыдущая> --no-pr`, пропуск непринятой задачи и
+   зависимых, `waits: решение владельца: ...`, уведомление, ветка пакета
+   `feature/<имя-пакета>` от последней принятой ветки, полные проверки, один pull
+   request шагами `/close` 1–6, описание со списком задач и просьбой сохранить все
+   `Closes-Task` при squash, ручная работа лидера в одной ветке, одна задача без
+   пакета – как сейчас.
+4. `template/WORKFLOW.md`, раздел «Runner»: ключ `--no-pr`; `finish-merge` и ветки
+   задач пакета.
+5. Тесты: `scripts/tests/test_runner.py` – `--no-pr` на GitHub и GitLab (push есть,
+   pull request нет, опций нет, `gh` не вызван), с `--base`, с `--accept-only`, с
+   `MERGE_MODE=local`, отказ повтора ключа. `scripts/tests/workflow-finish-merge.sh` –
+   пакет из двух задач: после слияния ветки пакета удалены ветки задач локально и на
+   `origin`, ветка задачи вне пакета остается и названа; одна задача не трогает
+   чужие ветки `feature/*`. `scripts/tests/workflow-done.sh` – ветка пакета с двумя
+   `Closes-Task`, если такого случая еще нет.
+
+### Files
+
+Edit:
+- `.claude/scripts/runner.py`, `template/.claude/scripts/runner.py` – `--no-pr`
+- `.claude/scripts/workflow.sh`, `template/.claude/scripts/workflow.sh` – `finish-merge`
+- `.claude/skills/lead/SKILL.md`, `template/.claude/skills/lead/SKILL.md` – раздел пакета
+- `template/WORKFLOW.md` – раздел «Runner»
+- `scripts/tests/test_runner.py`, `scripts/tests/workflow-finish-merge.sh`,
+  `scripts/tests/workflow-done.sh` – тесты
+
+### Constraints
+
+- Запуск без `--no-pr` и `finish-merge` одной задачи ведут себя как раньше.
+- `finish-merge` не удаляет ветку, вершина которой не входит в ветку пакета.
+- Отказ `finish-merge` (`OPEN`, `CLOSED`, грязное дерево) ничего не удаляет.
+- Копии скриптов и `/close` в двух слоях одинаковые; `/lead` отличается только
+  путем к `WORKFLOW.md`.
+
+### Verification
+
+- `RUNNER_CHECK` из `.claude/workflow.conf` проходит.
+- `cmp` копий `runner.py` и `workflow.sh` двух слоев; `diff` двух копий `/lead`
+  дает одну строку пути.
+- `grep -n '—'` по измененным файлам пуст.
+
+### Changes along the way
