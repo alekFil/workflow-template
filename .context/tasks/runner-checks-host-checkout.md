@@ -1,6 +1,6 @@
 ---
 title: "Runner делает checkout файлов агента без атрибутов и хуков"
-status: next
+status: in-progress
 priority: 4
 created: 2026-12-20
 milestone: factory-remote
@@ -54,3 +54,49 @@ milestone: factory-remote
 - Попытка (`save_attempt()`) и песочница агента.
 - Глобальные настройки владельца, кроме хуков: `core.attributesFile`, фильтры,
   которые выбирают атрибуты владельца.
+
+## Plan
+
+### Context
+
+`run_checks()` в `.claude/scripts/runner.py` клонирует источник в `check-before` и
+`check-after` и делает `checkout` на хосте. Сейчас git берет атрибуты из дерева
+коммита и запускает хуки по `core.hooksPath` владельца или `.git/hooks` клона.
+Depends on: `commit_attempt()` уже использует `GIT_ATTR_SOURCE` и
+`core.hooksPath=/dev/null`.
+
+### What to implement
+
+1. `git_local()` принимает `env` и передает его в `git()`.
+2. `run_checks()` запускает `clone`, `checkout` и `clean` с
+   `-c core.hooksPath=<os.devnull>` и `GIT_ATTR_SOURCE=<self.base>`. База есть в обоих
+   источниках: `tip` – потомок базы.
+3. Тест `test_checks_take_attributes_of_the_base`: глобальная конфигурация владельца
+   (`GIT_CONFIG_GLOBAL`) задает `core.hooksPath` с `post-checkout` и фильтры
+   `owner` и `trap`. Хук и фильтры пишут `$PWD` в лог. База несет
+   `*.dat filter=owner`, `*.crlf text eol=crlf`, `data.dat` и `lines.crlf`. Новый
+   режим агента добавляет `*.txt filter=trap` и `*.crlf -text`, `tip` содержит
+   `greeting.txt`. Прогон кончается `finished`. Строки `owner` есть в обеих папках
+   проверок. Строк `trap` и `post-checkout` из папок проверок нет. Проверка задачи
+   видит `lines.crlf` с CRLF.
+4. Та же правка в `template/.claude/scripts/runner.py`.
+
+### Files
+
+Edit:
+- `.claude/scripts/runner.py` – `git_local()`, `run_checks()`
+- `template/.claude/scripts/runner.py` – та же правка
+- `scripts/tests/test_runner.py` – новый режим `FAKE_CLAUDE` и новый тест
+
+### Constraints
+
+- `save_attempt()`, `commit_attempt()` и песочница агента не меняются.
+- Глобальные фильтры и `core.attributesFile` владельца не отключаются.
+
+### Verification
+
+- `python3 scripts/tests/test_runner.py` проходит, новый тест падает без правки.
+- Весь `RUNNER_CHECK` из `.claude/workflow.conf` проходит.
+- `diff .claude/scripts/runner.py template/.claude/scripts/runner.py` пуст.
+
+### Changes along the way
