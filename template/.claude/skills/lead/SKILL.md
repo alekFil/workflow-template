@@ -54,8 +54,8 @@ Tell the owner the chosen path in one sentence. The owner can change it.
 
    Build a good solution in a temporary copy only when it takes a few lines and a few
    minutes; the script must pass on it. Otherwise skip it: a larger solution is the
-   task itself. If the run ends with `check-failed`, read the diff first: the script
-   may be wrong.
+   task itself. If the run ends with `check-failed`, follow «After `check-failed`»
+   below.
 6. **Ask the owner.** Show the statement of the request from the card, then the
    checks in plain words, grouped: what must appear, what must stay, what only a
    person can judge in the diff. Add what the second opinion found, the decisions of
@@ -76,10 +76,11 @@ Tell the owner the chosen path in one sentence. The owner can change it.
    places only a person can judge. Where the report contradicts the JSON (push, pull
    request, status), the JSON is right.
 9. **Keep the checks.** The acceptance outlives the task: otherwise the project checks
-   only the current task and misses regressions in the old ones. When the task is
-   done (`finished`, or `check-failed` that you fixed with the owner's «yes»), read
-   the copy of the script: `accept.sh` next to the `log` of the JSON. On the task
-   branch, before the owner merges, turn each check into a permanent one:
+   only the current task and misses regressions in the old ones. When the run is
+   `finished`, read the copy of the script: `accept.sh` in the folder of the run,
+   next to its `result.json`. An `--accept-only` run has no `log`; its folder holds
+   the copy. On the task branch, before the owner merges, turn each check into a
+   permanent one:
    - the logic of the code – a test of the project in its own framework, so the
      project check (`RUNNER_CHECK`) runs it on every task;
    - behaviour that shows only on a running application – a file in `run/checks/`,
@@ -99,8 +100,38 @@ Tell the owner the chosen path in one sentence. The owner can change it.
       the owner agrees.
 
 If the run fails, name the status, the `reason` and the options. The log and the
-sandbox are in `~/.cache/workflow-runner/`. A repeated run also needs the owner's
-«yes».
+sandbox are in `~/.cache/workflow-runner/`. A repeated run of the agent also needs the
+owner's «yes».
+
+### After `check-failed`
+
+Read the diff and the log of the failed check first: the script may be wrong, not the
+code. The sandbox of the run stays and holds the finished branch.
+
+- The code is wrong: report it. A new run of the agent needs the owner's «yes».
+- The script is wrong: fix only the clear mistake of the script, never the kept
+  checks or the calls of the script to fit the result. Start a second opinion on the
+  fix as in step 4: the card, the old and the new script, the log of the failed
+  check. It answers whether the fix changes the expected behaviour or hides a defect
+  of the product. Verify its findings, then check the fixed script on the finished
+  branch:
+
+  ```bash
+  python3 .claude/scripts/runner.py <slug> --accept-only
+  ```
+
+  The runner starts no agent: it runs the checks before on the base of the run and
+  the checks after on the branch of the sandbox, then delivers the branch.
+
+Never check the fixed script in your own copy, and never deliver the branch yourself:
+only a `finished` run makes the task done. Name each fix of the script in the report;
+a fix that adds a wait or a pause, or shrinks the data, also names the possible
+defect of the product.
+
+Limit of `--accept-only` runs per task: 3 without a new «yes» of the owner, each after
+the second opinion on its fix. The fourth needs the owner's «yes». At the limit, set
+`waits:` on the card, say why the attempts failed, and propose: rewrite the card,
+split the task, or drop it.
 
 ## Acceptance rules
 

@@ -57,14 +57,15 @@ root>-*/<slug>-<stamp>-<pid>/result.json`
 (`XDG_CACHE_HOME` replaces `~/.cache`). Take the runs whose stamp falls into the
 period.
 
-- runs by `status`: `finished`, `check-failed`, `timeout`, `limit`, `error`,
-  `stopped`;
+- runs by `mode`: `agent` and `accept-only` (no field – `agent`), each by `status`:
+  `finished`, `check-failed`, `timeout`, `limit`, `error`, `stopped`;
 - for each run that is not `finished`: the task and the `reason`; for `check-failed`
   the failed lines of `check-task-after.log` next to `result.json`;
 - the sum of `cost_usd`;
 - fixes of the lead: commits of the task in the integration branch (`Task: <slug>`,
   `Closes-Task: <slug>`) whose subject is not in the `commits` of a `finished` run,
-  and every task closed after a run that was not `finished`.
+  and every task closed after a run that was not `finished`. A task closed by a
+  `finished` run of `accept-only` is not a fix of the lead.
 
 ### 3. Compare
 
