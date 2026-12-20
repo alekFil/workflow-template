@@ -106,7 +106,7 @@ CASE="trailer"
 setup trailer
 git -C "$REPO" checkout -q main
 attempts attempt/foo-1 attempt/foo-12 attempt/foo-bar-1 attempt/foo-x attempt/older-1 \
-    attempt/123-crash-1
+    attempt/123-crash-1 attempt/foo-2-1
 task fix/123-crash foo
 git -C "$REPO" checkout -q main
 merge_ff fix/123-crash
@@ -116,7 +116,8 @@ finish fix/123-crash
 expect_out "main updated to $(git -C "$REPO" rev-parse --short main), local branch fix/123-crash deleted.
 Attempt branches deleted: attempt/foo-1, attempt/foo-12."
 expect_gone fix/123-crash attempt/foo-1 attempt/foo-12
-expect_branches attempt/foo-bar-1 attempt/foo-x attempt/older-1 attempt/123-crash-1
+expect_branches attempt/foo-bar-1 attempt/foo-x attempt/older-1 attempt/123-crash-1 \
+    attempt/foo-2-1
 
 # 2. No trailer: the slug from the branch name; rebase merge; another branch is checked
 # out; no attempts of other names are touched.
@@ -224,5 +225,36 @@ finish feature/dt
 [ "$CODE" = 1 ] || fail "$CASE: exit $CODE: $OUT"
 expect_out "feature/dt is merged, but it has uncommitted changes – nothing is changed."
 expect_branches feature/dt attempt/dt-1
+
+# 8. Merged, but the local main has a commit that is not on origin: the fast-forward
+# fails, the refusal deletes nothing.
+CASE="ahead"
+setup ahead
+attempts attempt/ah-1
+task feature/ah ah
+merge_ff feature/ah
+git -C "$REPO" checkout -q main
+commit "local only"
+finish feature/ah
+[ "$CODE" != 0 ] || fail "$CASE: exit 0: $OUT"
+expect_branches feature/ah attempt/ah-1
+
+# 9. The remote does not answer: the refusal deletes nothing.
+CASE="offline"
+setup offline
+attempts attempt/off-1
+task feature/off off
+merge_ff feature/off
+git -C "$REPO" remote set-url origin "$TMP/missing.git"
+finish feature/off
+[ "$CODE" = 1 ] || fail "$CASE: exit $CODE: $OUT"
+expect_out "The remote does not answer – try again later."
+expect_branches feature/off attempt/off-1
+
+# 10. Both layers keep the same finish-merge and the same /close.
+CASE="layers"
+for f in .claude/scripts/workflow.sh .claude/skills/close/SKILL.md; do
+    cmp -s "$ROOT/$f" "$ROOT/template/$f" || fail "$CASE: $f differs from template/$f"
+done
 
 echo "workflow-finish-merge: OK"
