@@ -132,19 +132,31 @@ Depends on: `runner-base` (ключ `--base`, закрыта).
 2. `workflow.sh`: функция `task_slugs` выдает slug из `Closes-Task` коммитов ветки,
    которых нет в target (логика из `task_attempts`). `finish_merge` до удаления
    ветки пакета собирает ветки задач: `feature/<slug>` каждого slug, кроме самой
-   ветки. Локальная ветка удаляется `-D`, если ее вершина входит в ветку пакета.
-   Ветка на `origin` удаляется push с `--force-with-lease=<ref>:<sha>`, если ее
-   вершина входит в ветку пакета. Остальные ветки остаются, вывод их называет.
-   Заголовок скрипта описывает новое поведение.
+   ветки. Ветка задачи входит в ветку пакета, если ее вершина – предок ветки
+   пакета или `git cherry <ветка-пакета> <ветка-задачи>` не дает строк `+`: шаг 4
+   `/close` делает rebase ветки пакета, и хэши меняются. Локальная ветка
+   удаляется `-D`, если она входит в ветку пакета. Вершину ветки на `origin`
+   функция читает `ls-remote` до удалений. Ветка на `origin` удаляется push с
+   `--force-with-lease=<ref>:<sha>`, если эта вершина есть локально и входит в
+   ветку пакета. Если `ls-remote` не отвечает, функция ничего не удаляет на
+   `origin` и пишет это. Остальные ветки остаются, вывод их называет. Заголовок
+   скрипта описывает новое поведение.
 3. `/lead` обоих слоев: раздел `## Batch` по пунктам карточки и решениям
    2026-12-20: цепочка `--base <предыдущая> --no-pr`, пропуск непринятой задачи и
    зависимых, `waits: решение владельца: ...`, уведомление, ветка пакета
    `feature/<имя-пакета>` от последней принятой ветки, полные проверки, один pull
    request шагами `/close` 1–6, описание со списком задач и просьбой сохранить все
    `Closes-Task` при squash, ручная работа лидера в одной ветке, одна задача без
-   пакета – как сейчас.
-4. `template/WORKFLOW.md`, раздел «Runner»: ключ `--no-pr`; `finish-merge` и ветки
-   задач пакета.
+   пакета – как сейчас. Шаг 6 «Ask the owner»: одно «да» на список задач пакета,
+   прогон пакета не открывает pull request на задачу. Шаг 9 в пакете: проверки
+   задачи идут коммитом на ветку задачи до старта следующей задачи. Шаг 10 в
+   пакете: `watch-merge` и `finish-merge` один раз, на ветку пакета.
+   `.claude/rules/skill-boundaries.md` обоих слоев: «да» покрывает одну задачу или
+   задачи пакета, которые владелец назвал.
+6. `/close` обоих слоев, шаг 7: `finish-merge` удаляет и ветки задач пакета,
+   строка отчета `Task branches`.
+4. `template/WORKFLOW.md`: раздел «Runner» – ключ `--no-pr`; строка
+   `finish-merge` в `## Commands` и подраздел «Attempt» – ветки задач пакета.
 5. Тесты: `scripts/tests/test_runner.py` – `--no-pr` на GitHub и GitLab (push есть,
    pull request нет, опций нет, `gh` не вызван), с `--base`, с `--accept-only`, с
    `MERGE_MODE=local`, отказ повтора ключа. `scripts/tests/workflow-finish-merge.sh` –
@@ -160,8 +172,10 @@ Edit:
 - `.claude/scripts/workflow.sh`, `template/.claude/scripts/workflow.sh` – `finish-merge`
 - `.claude/skills/lead/SKILL.md`, `template/.claude/skills/lead/SKILL.md` – раздел пакета
 - `template/WORKFLOW.md` – раздел «Runner»
-- `scripts/tests/test_runner.py`, `scripts/tests/workflow-finish-merge.sh`,
-  `scripts/tests/workflow-done.sh` – тесты
+- `.claude/rules/skill-boundaries.md`, `template/.claude/rules/skill-boundaries.md` –
+  «да» на пакет
+- `.claude/skills/close/SKILL.md`, `template/.claude/skills/close/SKILL.md` – шаг 7
+- `scripts/tests/test_runner.py`, `scripts/tests/workflow-finish-merge.sh` – тесты
 
 ### Constraints
 
@@ -177,5 +191,7 @@ Edit:
 - `cmp` копий `runner.py` и `workflow.sh` двух слоев; `diff` двух копий `/lead`
   дает одну строку пути.
 - `grep -n '—'` по измененным файлам пуст.
+- Условие «Готово» карточки на настоящем пакете в проекте с `MERGE_MODE=pr`
+  проверяет владелец при первом пакете: здесь нет хостинга.
 
 ### Changes along the way
