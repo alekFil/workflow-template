@@ -119,8 +119,7 @@ python3 .claude/scripts/runner.py <slug>
 ```
 
 You can also ask Claude to start it for a task you name: `/lead` prepares the run. It
-needs Python 3.9 or newer, git 2.41 or newer, `PROFILE=project` and the workflow files
-in git.
+needs Python 3.9 or newer, `PROFILE=project` and the workflow files in git.
 
 With `LEAD=auto` in `.claude/workflow.conf` Claude takes every request in plain words
 through `/lead`. The default `manual` keeps the classic path: `/lead` runs only when
@@ -292,6 +291,10 @@ The run uses your Claude subscription and refuses to start with `ANTHROPIC_API_K
 With `docker` your home directory, SSH keys, `gh` login, Docker socket and environment
 variables stay outside. Files of the container belong to your user. Access to Docker
 equals root access: give it to the runner on purpose.
+
+With `docker` use git 2.41 or newer on the host. An older git takes the attributes of
+the branch of the agent, and they may run filters of your git config. The runner then
+works on and puts a warning into `notes`.
 
 The agent logs in with a token of your subscription:
 
