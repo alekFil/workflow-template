@@ -135,8 +135,9 @@ Before the run:
 2. Switch to `main` or `dev`. A branch `feature/<slug>` may exist if it holds only the
    card with its plan. With `--base` it must also contain the base.
 
-The result is JSON: `status`, `base`, `pull_request`, `report` of the agent and
-`next`, the command that finishes the task after the merge.
+The result is JSON: `status`, `base`, `pull_request`, `report` of the agent,
+`next`, the command that finishes the task after the merge, and `attempt`, the work
+of a run that delivered nothing.
 
 ### Acceptance script
 
@@ -221,6 +222,38 @@ python3 .claude/scripts/runner.py <slug> --accept-only
   script lies next to `result.json`, the sandbox of the earlier run is removed. On
   `check-failed` the sandbox stays for the next fix.
 - `mode` in the result: `agent` for a normal run, `accept-only` for this one.
+
+### Attempt
+
+A run of the agent that delivers nothing keeps the work of the agent in a local branch
+`attempt/<slug>-<n>`. This happens after `timeout`, `stopped`, `limit`, `check-failed`,
+`error` and a stop signal. A run where the agent did not start leaves no attempt.
+
+- The branch holds the commits of the task branch of the sandbox and one commit
+  `chore: attempt <n> of <slug>` with the uncommitted files, new files too. Files of
+  `.gitignore` stay out. No work – no branch.
+- `<n>` is the next free number among the local branches `attempt/<slug>-*`. An older
+  attempt does not change. The runner does not push the branch.
+- The commit runs your hooks: `core.hooksPath` or `.git/hooks` of your repository.
+  The hooks, settings and attributes the agent left in the sandbox do not run. With
+  `docker` your hooks run in a container of the run, as the checks do. The author is
+  your git identity.
+- If a hook refuses the commit, the runner writes the uncommitted work to
+  `attempt.diff` next to `result.json`. The branch then holds only the commits of the
+  agent. The runner never commits past a hook.
+- `attempt` in the result: `null` or `{"branch": ..., "diff": ...}`, each `null`
+  when it is missing.
+
+Go on from the attempt with `--base`:
+
+```bash
+python3 .claude/scripts/runner.py <slug> --base attempt/<slug>-1
+```
+
+The checks before the run take the attempt as the base. If no `[new]` line fails
+there, the run stops with `accept-broken` before the agent: start from scratch then.
+After `check-failed` with a wrong script, use `--accept-only`: the attempt repeats the
+branch of the sandbox.
 
 The acceptance outlives the task. After the review `/lead` turns the checks of
 `accept.sh` into tests of the project, or into files of `run/checks/` for behaviour

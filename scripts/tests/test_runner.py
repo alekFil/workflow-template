@@ -110,11 +110,7 @@ def work():
         pathlib.Path(".gitattributes").write_text("*.txt diff=trap\n")
         git("add", ".gitattributes")
     if trap == "submodule":
-        sub = state / "sub"
-        subprocess.run(["git", "init", "-q", str(sub)], check=True)
-        subprocess.run(["git", "-c", "user.name=Sub", "-c", "user.email=sub@example.com",
-                        "commit", "-q", "--allow-empty", "-m", "sub"], cwd=sub, check=True)
-        git("-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "sub")
+        add_submodule()
     git("add", "greeting.txt")
     if hide == "utf-7":
         # The same text in UTF-7 with the first letter encoded: not in the raw bytes.
@@ -123,6 +119,44 @@ def work():
         git("-c", "i18n.commitEncoding=UTF-7", "commit", "-q", "-m", message)
     else:
         git("commit", "-q", "-m", message)
+
+
+def add_submodule():
+    sub = state / "sub"
+    subprocess.run(["git", "init", "-q", str(sub)], check=True)
+    subprocess.run(["git", "-c", "user.name=Sub", "-c", "user.email=sub@example.com",
+                    "commit", "-q", "--allow-empty", "-m", "sub"], cwd=sub, check=True)
+    git("-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "sub")
+
+
+def partial():
+    """Work that is not finished: a commit, then changes that are not committed."""
+    pathlib.Path("greeting.txt").write_text("hell\n")
+    git("add", "greeting.txt")
+    if trap == "submodule":
+        add_submodule()
+    git("commit", "-q", "-m", "feat: greeting")
+    pathlib.Path("README.md").write_text("demo, more\n")
+    pathlib.Path("notes.txt").write_text("notes\n")
+    pathlib.Path("tool.sh").write_text("#!/bin/sh\n")
+    pathlib.Path("tool.sh").chmod(0o755)
+    # Ignored by the .gitignore of the owner.
+    pathlib.Path(f".context/tasks/{slug}-junk.accept.sh").write_text("junk\n")
+    if mode == "partial-links":
+        secret = state / "host-secret"
+        secret.write_text("host secret\n")
+        os.symlink(secret, "outside")
+        # Tracked d/host-secret, then d is a link to a folder of the host.
+        pathlib.Path("d").mkdir()
+        pathlib.Path("d/host-secret").write_text("inside\n")
+        git("add", "d/host-secret")
+        shutil.rmtree("d")
+        os.symlink(state, "d")
+        # Not listed as an untracked file: only the path of the index leads there.
+        with open(".git/info/exclude", "a") as exclude:
+            exclude.write("d\n")
+    if mode == "partial-token":
+        pathlib.Path("token.bin").write_bytes(b"\0\1" + token.encode())
 
 
 def plant():
@@ -234,6 +268,22 @@ elif mode in ("limit", "warning"):
     result("stopped", error=True)
     sys.exit(1)
 elif mode == "gives-up":
+    result("hard stop")
+elif mode.startswith("partial"):
+    partial()
+    plant()
+    if mode == "partial-hang":
+        child()
+        time.sleep(300)
+    result("hard stop")
+elif mode == "conflict":
+    git("switch", "-q", "-c", "other")
+    pathlib.Path("README.md").write_text("theirs\n")
+    git("commit", "-q", "-am", "theirs")
+    git("switch", "-q", branch)
+    pathlib.Path("README.md").write_text("mine\n")
+    git("commit", "-q", "-am", "mine")
+    subprocess.run(["git", "merge", "-q", "other"], capture_output=True)
     result("hard stop")
 elif mode == "keeps-card":
     work()
@@ -620,9 +670,14 @@ class RunnerTest(unittest.TestCase):
 
     def owner_state(self):
         refs = self.git("for-each-ref", "--format=%(refname) %(objectname)", "refs/heads")
+        # The branch of the task and the branches of attempts are the work of the runner.
         return (
             self.git("branch", "--show-current"),
-            [line for line in refs.splitlines() if BRANCH not in line],
+            [
+                line
+                for line in refs.splitlines()
+                if BRANCH not in line and not line.startswith("refs/heads/attempt/")
+            ],
             (self.repo / "README.md").read_text(),
             (self.repo / "draft.txt").read_text(),
         )
@@ -2188,6 +2243,207 @@ class RunnerTest(unittest.TestCase):
         self.assertIn("another runner", second["reason"])
         first.send_signal(signal.SIGTERM)
         self.finish(first)
+
+    # --- The attempt ---
+
+    def assert_attempt(self, result, number=1, diff=None):
+        name = f"attempt/{SLUG}-{number}"
+        self.assertEqual(result["attempt"], {"branch": name, "diff": diff}, result["notes"])
+        self.assertNotIn("attempt/", self.remote_heads())
+        return name
+
+    def attempts(self):
+        return self.git("for-each-ref", "--format=%(refname:short)", "refs/heads/attempt/")
+
+    def owner_hooks(self, pre_commit):
+        """Hooks of the owner by core.hooksPath; post-checkout must never run."""
+        hooks = self.tmp / "owner-hooks"
+        hooks.mkdir(exist_ok=True)
+        for name, text in (
+            ("pre-commit", pre_commit),
+            ("post-checkout", 'touch "$FAKE_STATE/post-checkout"\n'),
+        ):
+            (hooks / name).write_text("#!/bin/sh\n" + text)
+            (hooks / name).chmod(0o755)
+        self.git("config", "core.hooksPath", str(hooks))
+
+    def test_attempt_of_a_stopped_run(self):
+        for branches, merge in (("trunk", "pr"), ("dev", "local")):
+            with self.subTest(merge=merge):
+                self.setUp()
+                self.make_repo(branches, merge)
+                result = self.run_runner("partial", "stopped")
+                name = self.assert_attempt(result)
+                files = self.git("ls-tree", "-r", "--name-only", name).splitlines()
+                self.assertIn("notes.txt", files)
+                self.assertNotIn(f".context/tasks/{SLUG}-junk.accept.sh", files)
+                self.assertEqual(self.git("show", f"{name}:README.md"), "demo, more")
+                self.assertEqual(self.git("show", f"{name}:greeting.txt"), "hell")
+                self.assertTrue(self.git("ls-tree", name, "tool.sh").startswith("100755"))
+                log = self.git(
+                    "log", "--format=%s|%an <%ae>", f"{self.target}..{name}"
+                ).splitlines()
+                self.assertEqual(
+                    log,
+                    [
+                        f"chore: attempt 1 of {SLUG}|Owner <owner@example.com>",
+                        "feat: greeting|Owner <owner@example.com>",
+                    ],
+                )
+                self.assertIn(f"Task: {SLUG}", self.git("log", "-1", "--format=%B", name))
+                self.assertIn(f"--base {name}", result["notes"][-1])
+                self.assertTrue(Path(result["sandbox"], "work").is_dir())
+                self.assertFalse((self.run_dir(result) / "attempt").exists())
+
+    def test_attempt_of_failed_checks(self):
+        """A closed task in the sandbox: the branch takes its commits as they are."""
+        for branches, merge in (("trunk", "pr"), ("dev", "local")):
+            with self.subTest(merge=merge):
+                self.setUp()
+                self.make_repo(branches, merge)
+                result = self.run_runner("wrong", "check-failed", "task")
+                name = self.assert_attempt(result)
+                tip = self.sandbox_tip(result["sandbox"], merge)
+                self.assertEqual(self.git("rev-parse", name), tip)
+
+    def test_second_attempt(self):
+        self.make_repo()
+        first = self.assert_attempt(self.run_runner("partial", "stopped"))
+        tip = self.git("rev-parse", first)
+        # Another task with a longer name: its numbers do not count.
+        self.git("branch", f"attempt/{SLUG}-more-7", "main")
+        self.assert_attempt(self.run_runner("partial", "stopped"), number=2)
+        self.assertEqual(self.git("rev-parse", first), tip)
+
+    def test_no_attempt_without_work(self):
+        self.make_repo()
+        result = self.run_runner("gives-up", "stopped")
+        self.assertIsNone(result["attempt"])
+        self.assertEqual(self.attempts(), "")
+        (self.repo / MARK).unlink()
+        result = self.run_runner("partial", "accept-unreviewed")
+        self.assertIsNone(result["attempt"])
+        self.assertEqual(self.attempts(), "")
+
+    def test_attempt_through_the_owner_hooks(self):
+        self.make_repo()
+        self.owner_hooks('pwd > "$FAKE_STATE/owner-hook"\ntest -f notes.txt\n')
+        result = self.run_runner("partial", "stopped")
+        self.assert_attempt(result)
+        hooked = Path((self.state / "owner-hook").read_text().strip())
+        self.assertEqual(hooked, self.run_dir(result) / "attempt")
+        self.assertFalse((self.state / "post-checkout").exists())
+
+    def test_hook_refuses_the_attempt(self):
+        self.make_repo()
+        self.owner_hooks("echo refused >&2\nexit 1\n")
+        result = self.run_runner("partial", "stopped")
+        diff = self.run_dir(result) / "attempt.diff"
+        name = self.assert_attempt(result, diff=str(diff))
+        # The branch keeps the commit of the agent; the rest is in the diff.
+        self.assertEqual(self.git("log", "-1", "--format=%s", name), "feat: greeting")
+        text = diff.read_text()
+        self.assertIn("+notes", text)
+        self.assertIn("+demo, more", text)
+        self.assertIn("refused", (self.run_dir(result) / "attempt-commit.log").read_text())
+        self.assertTrue(any("not committed" in note for note in result["notes"]))
+        # The diff applies to the branch.
+        tree = self.tmp / "apply"
+        self.git("worktree", "add", "-q", "--detach", str(tree), name)
+        self.git("apply", str(diff), cwd=tree)
+        self.assertEqual((tree / "notes.txt").read_text(), "notes\n")
+
+    def test_attempt_sandbox_settings(self):
+        for trap in (*self.TRAPS, "textconv"):
+            for branches, merge in (("trunk", "pr"), ("dev", "local")):
+                with self.subTest(trap=trap, merge=merge):
+                    self.setUp()
+                    self.make_repo(branches, merge)
+                    tmpdir = self.use_tmpdir()
+                    result = self.run_runner("partial", "stopped", FAKE_TRAP=trap)
+                    self.assert_not_trapped()
+                    self.assert_attempt(result)
+                    self.assertEqual(list(tmpdir.glob("runner-*")), [])
+
+    def test_attempt_takes_no_file_of_the_host(self):
+        self.make_repo()
+        result = self.run_runner("partial-links", "stopped")
+        name = self.assert_attempt(result)
+        self.assertTrue(self.git("ls-tree", name, "outside").startswith("120000"))
+        self.assertEqual(
+            self.git("cat-file", "-p", f"{name}:outside"), str(self.state / "host-secret")
+        )
+        self.assertNotIn("d/host-secret", self.git("ls-tree", "-r", "--name-only", name))
+        found = subprocess.run(
+            ["git", "grep", "-q", "host secret", name], cwd=self.repo, env=self.env
+        )
+        self.assertEqual(found.returncode, 1)
+
+    def test_attempt_with_a_conflict(self):
+        self.make_repo()
+        name = self.assert_attempt(self.run_runner("conflict", "stopped"))
+        self.assertIn("<<<<<<<", self.git("show", f"{name}:README.md"))
+
+    def test_attempt_of_an_interrupted_run(self):
+        self.make_repo()
+        process = self.start("partial-hang")
+        self.wait_for_child()
+        time.sleep(1)
+        process.send_signal(signal.SIGTERM)
+        result = self.finish(process)
+        self.assertEqual(result["status"], "stopped")
+        self.assert_attempt(result)
+        self.assert_child_stopped()
+
+    def test_attempt_of_a_timeout(self):
+        for docker in (False, True):
+            with self.subTest(docker=docker):
+                self.setUp()
+                self.make_repo(timeout="0.05", extra=DOCKER_CONF if docker else "")
+                if docker:
+                    self.use_docker()
+                self.owner_hooks('echo "in:$FAKE_IN_CONTAINER" > "$FAKE_STATE/owner-hook"\n')
+                result = self.run_runner("partial-hang", "timeout")
+                self.assert_attempt(result)
+                hooked = (self.state / "owner-hook").read_text().strip()
+                self.assertEqual(hooked != "in:", docker, hooked)
+                self.assertFalse((self.state / "post-checkout").exists())
+                if docker:
+                    commits = [a for a in self.containers().values() if "commit" in a]
+                    self.assertEqual(len(commits), 1)
+                    # A copy of the hooks, links resolved: a link outside the mount
+                    # would be a missing hook in the container.
+                    hooks = self.run_dir(result) / "attempt-hooks"
+                    self.assertIn(f"{hooks}:{hooks}:ro", commits[0])
+                    self.assertIn(f"core.hooksPath={hooks}", commits[0])
+                    self.assertFalse(hooks.exists())
+                    self.assert_no_containers()
+
+    def test_docker_attempt_with_the_token(self):
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker()
+        result = self.run_runner("partial-token", "stopped")
+        diff = self.run_dir(result) / "attempt.diff"
+        name = self.assert_attempt(result, diff=str(diff))
+        self.assertEqual(self.git("log", "-1", "--format=%s", name), "feat: greeting")
+        text = diff.read_bytes()
+        self.assertNotIn(TOKEN_VALUE.encode(), text)
+        self.assertIn(b"***", text)
+        self.assertTrue(any("CLAUDE_CODE_OAUTH_TOKEN" in note for note in result["notes"]))
+
+    def test_go_on_from_the_attempt(self):
+        """The next run starts from the attempt: its commits go with the task."""
+        for branches, merge in (("trunk", "pr"), ("dev", "local")):
+            with self.subTest(merge=merge):
+                self.setUp()
+                self.make_repo(branches, merge)
+                name = self.assert_attempt(self.run_runner("partial", "stopped"))
+                result = self.run_runner(args=("--base", name))
+                self.assertEqual(result["base"], name)
+                self.assertIsNone(result["attempt"])
+                self.assertEqual(self.git("show", f"{BRANCH}:greeting.txt"), "hello")
+                self.assertEqual(self.git("show", f"{BRANCH}:notes.txt"), "notes")
+                self.git("merge-base", "--is-ancestor", name, BRANCH)
 
     # --- Delivery ---
 

@@ -116,6 +116,13 @@ If the run fails, name the status, the `reason` and the options. The log and the
 sandbox are in `~/.cache/workflow-runner/`. A repeated run of the agent goes by «Run
 limits» below.
 
+The runner keeps the work of a failed agent run itself: `attempt` of the result names
+the local branch `attempt/<slug>-<n>` and the file `attempt.diff`, if a hook of the
+owner refused the commit. Name them to the owner. Write what the attempt found into
+the card. Decide with the owner where the repeat starts: from the attempt
+(`runner.py <slug> --base attempt/<slug>-<n>`) or from scratch. Never commit in the
+sandbox of the runner and never bypass hooks.
+
 ### After `check-failed`
 
 Read the diff and the log of the failed check first: the script may be wrong, not the
@@ -123,6 +130,8 @@ code. The sandbox of the run stays and holds the finished branch. Before you cal
 failure real, see what the check saw: the element it counted, the response it got.
 
 - The code is wrong: report it. A new run of the agent goes by «Run limits».
+  The branch of the attempt holds the same finished branch: a repeat may start from
+  it with `--base`.
 - The failed check shows a change of behaviour (a kept call returns an error, a
   public contract changed): the owner decides whether the change stays. Never adapt
   the script to it.
@@ -139,7 +148,8 @@ failure real, see what the check saw: the element it counted, the response it go
   ```
 
   The runner starts no agent: it runs the checks before on the base of the run and
-  the checks after on the branch of the sandbox, then delivers the branch.
+  the checks after on the branch of the sandbox, then delivers the branch. Do not use
+  `--base attempt/...` for a wrong script: that is a new run of the agent.
 
 Never check the fixed script in your own copy, and never deliver the branch yourself:
 only a `finished` run makes the task done. Name each fix of the script in the report;
