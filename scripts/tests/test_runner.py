@@ -906,6 +906,39 @@ class RunnerTest(unittest.TestCase):
         self.git("branch", BRANCH, "main")
         self.assert_refused(f"does not contain the base {BASE}", args=("--base", BASE))
 
+    def test_base_on_origin_wins(self):
+        """With MERGE_MODE=pr the base comes from origin: ahead of the local branch, or
+        only there. The owner's branches stay where they were."""
+        for local in ("behind", "none"):
+            with self.subTest(local=local):
+                self.setUp()
+                self.make_repo(check="test -f fixup.txt")
+                base = self.make_base()
+                tree = self.tmp / "fixup"
+                self.git("worktree", "add", "-q", "--detach", str(tree), base)
+                (tree / "fixup.txt").write_text("fixup\n")
+                self.git("add", "fixup.txt", cwd=tree)
+                self.git("commit", "-q", "-m", "fix: review of the base", cwd=tree)
+                self.git("push", "-q", "origin", f"HEAD:refs/heads/{BASE}", cwd=tree)
+                ahead = self.git("rev-parse", "HEAD", cwd=tree)
+                self.git("worktree", "remove", str(tree))
+                if local == "none":
+                    self.git("branch", "-q", "-D", BASE)
+                self.run_runner(args=("--base", BASE))
+                self.git("fetch", "-q", "origin", BRANCH)
+                self.git("merge-base", "--is-ancestor", ahead, "FETCH_HEAD")
+                expected = base if local == "behind" else ""
+                self.assertEqual(self.git("branch", "--list", "--format=%(objectname)", BASE),
+                                 expected)
+
+    def test_local_mode_ignores_origin(self):
+        """With MERGE_MODE=local only a branch here is a base, not a stale remote ref."""
+        self.make_repo(merge="local")
+        self.make_base()
+        self.git("fetch", "-q", "origin")
+        self.git("branch", "-q", "-D", BASE)
+        self.assert_refused(f"{BASE} does not exist", args=("--base", BASE))
+
     def test_report_does_not_fit_the_encoding(self):
         self.make_repo()
         result = self.run_runner("odd-report", PYTHONIOENCODING="latin-1")
