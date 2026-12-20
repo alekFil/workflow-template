@@ -19,6 +19,13 @@ checks after on the branch, and delivers the branch as a run of the agent would.
 After `check-failed` because of a wrong acceptance script, the fixed script is
 checked this way. The sandbox stays until a run delivers the task.
 
+A run of the agent that delivers nothing keeps its work in the local branch
+attempt/<slug>-<n>, the next free number: the commits of the sandbox and a commit of
+the uncommitted files, ignored files left out. The commit runs the owner's hooks (in a
+container with docker), never the settings, hooks or attributes of the sandbox. A
+refused commit leaves attempt.diff in the run directory. `attempt` of the result names
+the branch and the diff; `--base attempt/<slug>-<n>` goes on from the attempt.
+
 Settings in .claude/workflow.conf: RUNNER_CHECK (project check, a shell command),
 RUNNER_TIMEOUT (minutes, for the agent and for each check), RUNNER_ISOLATION (none or
 docker) and RUNNER_IMAGE (the image for docker; empty – the image the runner builds
@@ -63,12 +70,14 @@ import shutil
 import signal
 import socket
 import socketserver
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import traceback
+from contextlib import contextmanager
 from urllib.parse import unquote, urlsplit
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -789,6 +798,8 @@ class Runner:
             "reason": None,
             "notes": [],
             "next": None,
+            # The work of an agent run that delivered nothing, see save_attempt().
+            "attempt": None,
         }
         cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
         # Two projects may share a directory name.
@@ -802,6 +813,10 @@ class Runner:
         self.log_file = self.run_dir / "run.jsonl"
         # The repository that reads the commits of the sandbox, see inspection().
         self.inspect_dir = None
+        # The commit the task branch of the sandbox starts at, and the owner's git
+        # identity there: set by prepare_sandbox().
+        self.start = None
+        self.identity = {}
 
     # --- Before the run ---
 
@@ -1353,8 +1368,11 @@ class Runner:
             str(self.inspection()), INSPECTED,
         )  # fmt: skip
 
-    def worktree_changes(self):
-        """`git status` of the work clone without its settings, hooks and attributes."""
+    @contextmanager
+    def scratch_git(self):
+        """(folder, environment) of git commands on the work clone with a git directory
+        of the runner: the index and the excluded files of the clone, not its settings,
+        hooks or attributes."""
         found = git(
             "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir",
             cwd=self.work,
@@ -1387,6 +1405,11 @@ class Runner:
             for number, (key, value) in enumerate(settings.items()):
                 env[f"GIT_CONFIG_KEY_{number}"] = key
                 env[f"GIT_CONFIG_VALUE_{number}"] = value
+            yield folder, env
+
+    def worktree_changes(self):
+        """`git status` of the work clone without its settings, hooks and attributes."""
+        with self.scratch_git() as (folder, env):
             # A dirty submodule would run git with the settings of the submodule.
             return git(
                 "status", "--porcelain", "--ignore-submodules=dirty",
@@ -1646,6 +1669,7 @@ class Runner:
                 identity[key] = done.out.strip()
             if identity.get(key):
                 git("config", key, identity[key], cwd=self.work)
+        self.identity = identity
         if self.owner_commit:
             ref = f"refs/heads/{self.branch}"
             git("fetch", "-q", str(ROOT), f"{ref}:{ref}", cwd=self.work)
@@ -1659,6 +1683,10 @@ class Runner:
             path.write_bytes(self.card_content)
             git("add", "--", self.card, cwd=self.work)
             git("commit", "-q", "-m", f"docs: card {self.slug}", cwd=self.work)
+        # Before the agent: the clone is still the runner's own.
+        self.start = rev("HEAD", cwd=self.work)
+        # The snapshot of the attempt may start at it: the card commit is only here.
+        self.take_sandbox_commit(self.work, "HEAD", "start")
 
     def unfinished(self, last):
         """Why the task is not finished yet, or None."""
@@ -1800,14 +1828,15 @@ class Runner:
         if failed:
             raise RunError(f"failed checks: {', '.join(failed)}", "check-failed")
 
-    def check_secret(self):
+    def check_secret(self, tip=None):
         """The branch goes to the hosting: it must not carry the token."""
         if not self.token:
             return
+        tip = tip or self.tip
         # The raw objects, not `git log -p`: no textconv, no re-encoding, no signatures.
         inspect = self.inspection()
         objects = self.git_local(
-            "rev-list", "--objects", "--no-object-names", f"{self.base}..{self.tip}",
+            "rev-list", "--objects", "--no-object-names", f"{self.base}..{tip}",
             cwd=inspect,
         )  # fmt: skip
         with tempfile.TemporaryFile() as names:
@@ -1821,7 +1850,7 @@ class Runner:
         # A message in another charset, UTF-7 for one, keeps the token out of the raw
         # bytes, and the hosting decodes it back.
         header = self.git_local(
-            "log", "--no-show-signature", "--format=%H %e", f"{self.base}..{self.tip}",
+            "log", "--no-show-signature", "--format=%H %e", f"{self.base}..{tip}",
             cwd=inspect,
         )  # fmt: skip
         for line in header.splitlines():
@@ -1969,6 +1998,293 @@ class Runner:
             raise
         self.run_agent()
 
+    # --- The attempt ---
+    # An agent run that delivered nothing leaves its work in a local branch
+    # attempt/<slug>-<n>: the commits of the sandbox and a commit of the uncommitted
+    # files. The files are read without the settings, hooks and attributes of the
+    # clone; the commit runs the owner's hooks, in a container with docker.
+
+    def save_attempt(self):
+        """Keep the work of the agent: result "attempt" names the branch and the diff."""
+        if (
+            not self.agent_stopped
+            or self.accept_only
+            or self.result["status"] == "finished"
+            or self.result["branch"]
+            or not self.start
+        ):
+            return
+        log("saving the attempt")
+        inspect = self.inspection()
+        head = self.take_sandbox_commit(self.work, "HEAD", "head") or self.start
+        snapshot = self.snapshot(head)
+        trees = git("rev-parse", f"{snapshot}^{{tree}}", f"{head}^{{tree}}", cwd=inspect)
+        dirty = len(set(trees.split())) > 1
+        # The uncommitted files belong to HEAD; a clean copy keeps the newest commits.
+        commit = head if dirty else self.agent_commit(head)
+        if commit == self.start and not dirty:
+            log("the agent left no work")
+            return
+        number = self.attempt_number()
+        name = f"attempt/{self.slug}-{number}"
+        made, why = self.commit_attempt(commit, snapshot, number) if dirty else (None, None)
+        # Without the commit of the attempt the branch keeps the commits of the agent.
+        tip = None
+        for candidate in (made, commit if commit != self.start else None):
+            if not candidate:
+                continue
+            try:
+                self.check_secret(candidate)
+            except RunError as error:
+                why = str(error)
+                continue
+            tip = candidate
+            break
+        diff = self.write_diff(commit, snapshot) if dirty and tip != made else None
+        if tip:
+            git("update-ref", "refs/attempt/tip", tip, cwd=inspect)
+            self.git_local(
+                "fetch", "-q", "--no-tags", "--no-write-fetch-head", str(inspect),
+                "refs/attempt/tip",
+            )  # fmt: skip
+            moved = git_try("update-ref", f"refs/heads/{name}", tip, NO_OBJECT)
+            if moved.code != 0:
+                raise RunError(f"git cannot create {name}: {moved.err.strip()[-300:]}")
+        if not tip and not diff:
+            self.result["notes"].append(f"the attempt is not saved: {why}")
+            return
+        self.result["attempt"] = {
+            "branch": name if tip else None,
+            "diff": str(diff) if diff else None,
+        }
+        if why:
+            self.result["notes"].append(f"the uncommitted work is not committed: {why}")
+        if tip:
+            self.result["notes"].append(
+                f"the work of the agent is in {name}: to go on from it, run"
+                f" `python3 .claude/scripts/runner.py {self.slug} --base {name}`"
+            )
+        else:
+            self.result["notes"].append(f"the uncommitted work of the agent is in {diff}")
+
+    def take_sandbox_commit(self, repo, ref, name):
+        """Fetch a ref of a clone of the sandbox to refs/attempt/<name>; its commit or None."""
+        if self.sandbox_ref(repo, ref) is None:
+            return None
+        inspect = self.inspection()
+        fetched = git_try(
+            "fetch", "-q", "--no-tags", "--no-write-fetch-head", str(repo),
+            f"+{ref}:refs/attempt/{name}", cwd=inspect, timeout=self.timeout,
+        )  # fmt: skip
+        return rev(f"refs/attempt/{name}", cwd=inspect) if fetched.code == 0 else None
+
+    def agent_commit(self, head):
+        """The newest commit of the agent: HEAD, the task branch or the result branch."""
+        candidates = (
+            (head, None, None),
+            (None, self.work, f"refs/heads/{self.branch}"),
+            (None, self.source, self.source_ref),
+        )
+        for number, (commit, repo, ref) in enumerate(candidates):
+            commit = commit or self.take_sandbox_commit(repo, ref, f"candidate-{number}")
+            if commit and commit not in (self.start, self.base):
+                return commit
+        return head
+
+    def attempt_number(self):
+        """The next free number among the local branches attempt/<slug>-<n>."""
+        refs = git("for-each-ref", "--format=%(refname)", "refs/heads/attempt/").splitlines()
+        pattern = rf"refs/heads/attempt/{re.escape(self.slug)}-([0-9]+)"
+        found = [re.fullmatch(pattern, ref) for ref in refs]
+        return max((int(match.group(1)) for match in found if match), default=0) + 1
+
+    def snapshot(self, parent):
+        """A commit in the inspection repository: parent plus the files of the work
+        clone, tracked and not ignored ones, as they are on disk."""
+        with self.scratch_git() as (folder, env):
+            listed = self.git_bytes("ls-files", "-z", "-s", cwd=folder, env=env)
+            others = self.git_bytes(
+                "ls-files", "-z", "--others", "--exclude-standard", cwd=folder, env=env
+            )
+        links = {}
+        paths = []
+        for entry in listed.split(b"\0"):
+            if not entry:
+                continue
+            info, _, path = entry.partition(b"\t")
+            mode, oid, _stage = info.split(b" ")
+            if mode == b"160000":
+                links[path] = oid
+            paths.append(path)
+        # An untracked folder with its own repository ends with a slash: not a file.
+        paths += [path for path in others.split(b"\0") if path and not path.endswith(b"/")]
+        with tempfile.TemporaryFile() as stream:
+            changes = []
+            mark = 0
+            for path in dict.fromkeys(paths):
+                found = self.read_work_file(path)
+                if found is None and path in links and self.is_folder(path):
+                    changes.append(b"M 160000 " + links[path] + b" " + quote_path(path))
+                if found is None:
+                    continue
+                mode, data = found
+                mark += 1
+                stream.write(b"blob\nmark :%d\ndata %d\n" % (mark, len(data)) + data + b"\n")
+                changes.append(b"M %s :%d %s" % (mode, mark, quote_path(path)))
+            message = b"snapshot of the work clone\n"
+            stream.write(
+                b"commit refs/attempt/snapshot\n"
+                b"committer runner <runner> 0 +0000\n"
+                b"data %d\n%s" % (len(message), message)
+                + b"from " + parent.encode() + b"\ndeleteall\n"
+                + b"".join(change + b"\n" for change in changes)
+                + b"\n"
+            )
+            stream.seek(0)
+            done = git_try(
+                "fast-import", "--quiet", "--force", cwd=self.inspection(),
+                timeout=self.timeout, stdin=stream,
+            )  # fmt: skip
+        if done.code != 0:
+            raise RunError(f"git fast-import failed: {done.err.strip()[-300:]}")
+        return rev("refs/attempt/snapshot", cwd=self.inspection())
+
+    def work_path(self, path):
+        """The path of a file of the work clone, or None if it leaves the clone or
+        passes through a link or the git directory."""
+        parts = path.split(b"/")
+        if path.startswith(b"/") or any(
+            part in (b"", b".", b"..") or part.lower() == b".git" for part in parts
+        ):
+            return None
+        folder = bytes(self.work)
+        for part in parts[:-1]:
+            folder = os.path.join(folder, part)
+            try:
+                if not stat.S_ISDIR(os.lstat(folder).st_mode):
+                    return None
+            except OSError:
+                return None
+        return os.path.join(folder, parts[-1])
+
+    def is_folder(self, path):
+        full = self.work_path(path)
+        try:
+            return full is not None and stat.S_ISDIR(os.lstat(full).st_mode)
+        except OSError:
+            return False
+
+    def read_work_file(self, path):
+        """(mode, bytes) of a file or a link of the work clone; None for anything else."""
+        full = self.work_path(path)
+        if full is None:
+            return None
+        try:
+            info = os.lstat(full)
+            if stat.S_ISLNK(info.st_mode):
+                return b"120000", os.readlink(full)
+            if not stat.S_ISREG(info.st_mode):
+                return None
+            # No link and no FIFO between the lstat and the read.
+            handle = os.open(full, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError:
+            return None
+        with os.fdopen(handle, "rb") as file:
+            if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                return None
+            data = file.read()
+        return (b"100755" if info.st_mode & 0o100 else b"100644"), data
+
+    def git_bytes(self, *args, cwd, env):
+        """The raw output of a git command: paths need not be UTF-8."""
+        done = subprocess.run(
+            ["git", *args], cwd=cwd, env=git_env(env), stdin=subprocess.DEVNULL,
+            capture_output=True, timeout=self.timeout, check=False,
+        )  # fmt: skip
+        if done.returncode != 0:
+            message = done.stderr.decode("utf-8", "replace").strip()[-300:]
+            raise RunError(f"git {args[0]} failed: {message}")
+        return done.stdout
+
+    def commit_attempt(self, parent, snapshot, number):
+        """Commit the snapshot on parent through the owner's hooks: (commit, None) or
+        (None, why not)."""
+        clone = self.run_dir / "attempt"
+        inspect = self.inspection()
+        empty = git("hash-object", "-t", "tree", "--stdin", cwd=inspect)
+        # No attributes of the files of the agent, and no hooks but the commit's.
+        quiet = {"GIT_ATTR_SOURCE": empty}
+        hooks = git("rev-parse", "--path-format=absolute", "--git-path", "hooks")
+        copied = self.run_dir / "attempt-hooks"
+        try:
+            if self.isolation == "docker" and Path(hooks).is_dir():
+                # A hook linked to a file outside the mount would be missing in the
+                # container, and git skips a missing hook: copy the files the links name.
+                shutil.copytree(hooks, copied, symlinks=False, ignore_dangling_symlinks=True)
+                hooks = str(copied)
+            git("init", "-q", f"--object-format={self.object_format()}", str(clone))
+            self.git_local(
+                "fetch", "-q", "--no-tags", "--no-write-fetch-head", str(inspect),
+                "+refs/attempt/snapshot:refs/attempt/snapshot", cwd=clone,
+            )  # fmt: skip
+            steps = (("checkout", "-q", "--detach", snapshot), ("reset", "-q", "--soft", parent))
+            for args in steps:
+                git(
+                    "-c", f"core.hooksPath={os.devnull}", *args,
+                    cwd=clone, timeout=self.timeout, env=quiet,
+                )  # fmt: skip
+            command = ["env", f"GIT_ATTR_SOURCE={empty}", "git"]
+            command += ["-c", f"core.hooksPath={hooks}"]
+            for key, value in self.identity.items():
+                command += ["-c", f"{key}={value}"]
+            command += [
+                "commit", "-q",
+                "-m", f"chore: attempt {number} of {self.slug}",
+                "-m", f"The uncommitted work of the agent after: {self.result['status']}.",
+                "-m", f"Task: {self.slug}",
+            ]  # fmt: skip
+            mounts = [(clone, "rw")] + ([(hooks, "ro")] if Path(hooks).is_dir() else [])
+            command, env, name = self.contained(command, clone, mounts)
+            log(f"commit of attempt/{self.slug}-{number} with the hooks {hooks}")
+            try:
+                done = run(command, clone, self.timeout, env, name)
+            except Interrupted as error:
+                return None, f"the runner got {error} during the commit"
+            (self.run_dir / "attempt-commit.log").write_text(
+                self.mask(done.out + done.err), encoding="utf-8"
+            )
+            if done.code is None:
+                return None, f"the commit did not end in {self.timeout / 60:g} min"
+            if done.code != 0:
+                return None, f"the commit failed ({done.code}): see attempt-commit.log"
+            # The hooks may run the code of the agent: the clone is a sandbox now.
+            made = self.take_sandbox_commit(clone, "HEAD", "made")
+            if not made or made == parent:
+                return None, "the commit left no new commit"
+            return made, None
+        except (RunError, OSError) as error:
+            return None, str(error)
+        finally:
+            shutil.rmtree(clone, ignore_errors=True)
+            shutil.rmtree(copied, ignore_errors=True)
+
+    def write_diff(self, parent, snapshot):
+        """attempt.diff: the uncommitted work as a patch, without the token."""
+        try:
+            self.check_secret(snapshot)
+            mode = "--binary"
+        except RunError:
+            # A binary patch would carry the token in base85, out of reach of mask().
+            mode = "--text"
+        patch = self.git_bytes(
+            "diff", "--full-index", "--no-textconv", "--no-ext-diff", "--no-color", mode,
+            parent, snapshot, cwd=self.inspection(), env=None,
+        )  # fmt: skip
+        path = self.run_dir / "attempt.diff"
+        text = patch.decode("utf-8", "surrogateescape")
+        path.write_bytes(self.mask(text).encode("utf-8", "surrogateescape"))
+        return path
+
     def save(self):
         """Write what could not be on disk while the agent worked, then the result."""
         if (self.agent_stopped or self.accept_only) and self.accept is not None:
@@ -1982,6 +2298,15 @@ class Runner:
         sys.stdout.reconfigure(encoding="utf-8")
         (self.run_dir / "result.json").write_text(text + "\n", encoding="utf-8")
         print(text)
+
+
+def quote_path(path):
+    """A path for git fast-import: C-style quoted, every unusual byte in octal."""
+    quoted = b"".join(
+        bytes([byte]) if 0x20 <= byte < 0x7F and byte not in b'"\\' else b"\\%03o" % byte
+        for byte in path
+    )
+    return b'"' + quoted + b'"'
 
 
 def interrupt(number, _frame):
@@ -2057,10 +2382,14 @@ def main(arguments):
     if refusal:
         print(f"runner: --base {refusal}\n{usage}", file=sys.stderr)
         return 2
-    for name in STOP_SIGNALS:
-        # nohup ignores SIGHUP on purpose: keep that.
-        if name != signal.SIGHUP or signal.getsignal(name) != signal.SIG_IGN:
-            signal.signal(name, interrupt)
+    # nohup ignores SIGHUP on purpose: keep that.
+    caught = [
+        name
+        for name in STOP_SIGNALS
+        if name != signal.SIGHUP or signal.getsignal(name) != signal.SIG_IGN
+    ]
+    for name in caught:
+        signal.signal(name, interrupt)
     runner = Runner(arguments[0], base, accept_only)
     try:
         runner.execute()
@@ -2074,9 +2403,23 @@ def main(arguments):
     except Exception as error:  # the calling session waits for the JSON in any case
         traceback.print_exc()
         runner.result["reason"] = f"{type(error).__name__}: {error}"
-    # The run is over: a stop signal must not leave the proxy or its network behind.
-    for name in STOP_SIGNALS:
-        signal.signal(name, signal.SIG_IGN)
+    try:
+        # A stop signal ends the commit of the attempt: its hooks may run long.
+        for name in caught:
+            signal.signal(name, interrupt)
+        runner.save_attempt()
+    except Interrupted as error:
+        runner.result["notes"].append(f"the attempt is not saved: the runner got {error}")
+    except Exception as error:  # the result matters more than the attempt
+        runner.result["notes"].append(f"the attempt is not saved: {error}")
+    finally:
+        # A signal between the attempt and SIG_IGN would end the runner without a
+        # result: it waits blocked and is ignored.
+        blocked = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+        # The run is over: a stop signal must not leave the proxy or its network behind.
+        for name in STOP_SIGNALS:
+            signal.signal(name, signal.SIG_IGN)
+        signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
     try:
         runner.stop_proxy()
     except Exception as error:  # the result matters more than a proxy left behind
