@@ -100,3 +100,11 @@ Edit:
 - `diff .claude/scripts/runner.py template/.claude/scripts/runner.py` пуст.
 
 ### Changes along the way
+
+- Тест: агент меняет `*.crlf` на `text eol=lf`, а не на `-text`. С `-text` файл
+  `lines.crlf` в `work` остается измененным, и прогон не кончается.
+
+## Находки
+
+- `/code-review`: на git старше 2.40 `GIT_ATTR_SOURCE` не действует, runner не
+  проверяет версию git. Это касается и `commit_attempt()`. → runner-git-version
