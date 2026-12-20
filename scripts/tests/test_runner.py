@@ -38,6 +38,8 @@ priority: 1
 # Add a greeting
 """
 ACCEPT_TEXT = "grep -q hello greeting.txt\n"
+# A script with a mistake: it fails on the right greeting.
+WRONG_ACCEPT = "grep -q hullo greeting.txt\n"
 BASE = "feature/base"
 
 # Plays `claude`: does in the sandbox what /go and /close do, by FAKE_MODE.
@@ -671,6 +673,7 @@ class RunnerTest(unittest.TestCase):
                     self.make_repo(branches, merge)
                     result = self.run_runner()
                     self.assertEqual(result["branch"], BRANCH)
+                    self.assertEqual(result["mode"], "agent")
                     self.assertEqual(result["base"], self.target)
                     self.assertEqual(self.git("show", f"{BRANCH}:greeting.txt"), "hello")
                     self.assertEqual(
@@ -967,7 +970,162 @@ class RunnerTest(unittest.TestCase):
                 self.make_repo(**options)
                 self.assertEqual(len(self.run_runner()["checks"]), 1)
 
+    # --- Acceptance only ---
+
+    def fail_by_the_script(self, args=()):
+        """A run of the agent with the right code that a wrong script fails; then the fix."""
+        (self.repo / ACCEPT).write_text(WRONG_ACCEPT)
+        result = self.run_runner(expect="check-failed", reason="task", args=args)
+        (self.state / "started").unlink()
+        (self.repo / ACCEPT).write_text(ACCEPT_TEXT)
+        return result
+
+    def accept_only(self, expect="finished", reason=None, **env):
+        # A logged out claude: the mode must not need the login.
+        result = self.run_runner("logged-out", expect, reason, ("--accept-only",), **env)
+        self.assertEqual(result["mode"], "accept-only")
+        self.assertFalse((self.state / "started").exists(), "the agent was started")
+        return result
+
+    def sandbox_tip(self, sandbox, merge):
+        if merge == "pr":
+            return self.git("rev-parse", BRANCH, cwd=Path(sandbox, "origin.git"))
+        return self.git("rev-parse", self.target, cwd=Path(sandbox, "work"))
+
+    def result_dir(self, result):
+        for path in (self.cache / "workflow-runner").glob("*/*/result.json"):
+            if json.loads(path.read_text()) == result:
+                return path.parent
+        self.fail("no result.json of the run")
+
+    def test_accept_only(self):
+        for branches, merge in (("trunk", "pr"), ("dev", "local")):
+            with self.subTest(branches=branches, merge=merge):
+                self.setUp()
+                self.make_repo(branches, merge)
+                sandbox = self.fail_by_the_script()["sandbox"]
+                tip = self.sandbox_tip(sandbox, merge)
+                result = self.accept_only()
+                self.assertEqual(result["base"], self.target)
+                self.assertEqual(
+                    result["checks"],
+                    [
+                        {"name": "task", "before": 2, "after": 0},
+                        {"name": "project", "before": 0, "after": 0},
+                    ],
+                )
+                self.assertIsNone(result["log"])
+                self.assertIsNone(result["cost_usd"])
+                # No commits of the runner: the branch is the one of the sandbox.
+                self.assertEqual(self.git("rev-parse", BRANCH), tip)
+                self.assertEqual(len(result["commits"]), 2)
+                self.assertIsNone(result["sandbox"])
+                self.assertFalse(Path(sandbox, "work").exists())
+                self.assertFalse(Path(sandbox, "origin.git").exists())
+                self.assertEqual((self.result_dir(result) / "accept.sh").read_text(), ACCEPT_TEXT)
+                self.assertFalse((self.repo / ACCEPT).exists())
+                self.check_next(result, merge)
+                # The merge took the folder of the cards away with the card.
+                (self.repo / ACCEPT).parent.mkdir(parents=True, exist_ok=True)
+                (self.repo / ACCEPT).write_text(ACCEPT_TEXT)
+                self.accept_only("error", "has delivered")
+
+    def test_accept_only_fails_again(self):
+        """check-failed keeps the sandbox: the next fix goes the same way."""
+        self.make_repo()
+        sandbox = self.fail_by_the_script()["sandbox"]
+        (self.repo / ACCEPT).write_text("grep -q hallo greeting.txt\n")
+        again = self.accept_only("check-failed", "task")
+        self.assertEqual(again["sandbox"], sandbox)
+        self.assertTrue(Path(sandbox, "work").is_dir())
+        self.assertTrue((self.repo / ACCEPT).exists())
+        self.assertEqual(self.git("branch", "--list", BRANCH), "")
+        self.assertFalse((self.state / "gh").exists())
+        (self.repo / ACCEPT).write_text(ACCEPT_TEXT)
+        self.accept_only()
+
+    def test_accept_only_takes_the_base_of_the_run(self):
+        """main moves on after the run: the checks before still take the old base."""
+        self.make_repo()
+        self.fail_by_the_script()
+        (self.repo / "greeting.txt").write_text("hello\n")
+        self.git("add", "greeting.txt")
+        self.git("commit", "-q", "-m", "main moves on")
+        self.git("push", "-q", "origin", "main")
+        result = self.accept_only()
+        self.assertEqual(result["checks"][0], {"name": "task", "before": 2, "after": 0})
+        self.assertEqual(len(result["commits"]), 2)
+
+    def test_accept_only_ignores_a_moved_base(self):
+        """The agent may move main of the sandbox: the base comes from result.json."""
+        self.make_repo()
+        sandbox = self.fail_by_the_script()["sandbox"]
+        origin = Path(sandbox, "origin.git")
+        self.git("update-ref", "refs/heads/main", self.git("rev-parse", BRANCH, cwd=origin),
+                 cwd=origin)
+        result = self.accept_only()
+        self.assertEqual(result["checks"][0], {"name": "task", "before": 2, "after": 0})
+
+    def test_accept_only_with_base(self):
+        self.make_repo()
+        self.make_base()
+        self.fail_by_the_script(args=("--base", BASE))
+        result = self.accept_only()
+        self.assertEqual(result["base"], BASE)
+        self.assertEqual(len(result["commits"]), 2)
+        self.assertIn(f"--base\n{BASE}\n--head\n{BRANCH}", (self.state / "gh").read_text())
+
+    def test_accept_only_untracked_card(self):
+        self.make_repo(card="untracked")
+        self.fail_by_the_script()
+        self.assertTrue((self.repo / CARD).exists())
+        result = self.accept_only()
+        self.assertIn(f"docs: card {SLUG}", result["commits"][0])
+        self.assertIn("--title\nAdd a greeting\n", (self.state / "gh").read_text())
+        self.assertFalse((self.repo / CARD).exists())
+
+    def test_accept_only_refusals(self):
+        self.make_repo()
+        self.accept_only("error", "no kept sandbox")
+        self.run_runner("gives-up", "stopped", "not closed")
+        (self.state / "started").unlink()
+        self.accept_only("error", "not finished: the task branch is not closed")
+
+        self.setUp()
+        self.make_repo()
+        sandbox = self.fail_by_the_script()["sandbox"]
+        (self.repo / ACCEPT).write_text("true\n")
+        self.assertEqual(self.accept_only("error", "proves nothing")["sandbox"], sandbox)
+        self.assertTrue(Path(sandbox, "work").is_dir())
+        (self.repo / ACCEPT).unlink()
+        self.accept_only("error", "checks a script")
+        for args in (("--accept-only", "--base", BASE), ("--base", BASE, "--accept-only"),
+                     ("--accept-only", "--accept-only")):
+            with self.subTest(args=args):
+                process = self.start(args=args)
+                out, err = process.communicate(timeout=30)
+                self.assertEqual(process.returncode, 2, err)
+                self.assertEqual(out, "")
+                self.assertIn("--accept-only", err)
+
     # --- Docker ---
+
+    def test_docker_accept_only(self):
+        """Without the agent the run needs no token."""
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker()
+        self.fail_by_the_script()
+        del self.env["CLAUDE_CODE_OAUTH_TOKEN"]
+        self.accept_only()
+        self.assert_no_containers()
+
+    def test_docker_accept_only_token_in_commits(self):
+        """A run that stopped before its check of the token: the mode checks it."""
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker()
+        self.run_runner("commits-token", "error", "contain")
+        (self.state / "started").unlink()
+        self.accept_only("error", "contain")
 
     def test_docker(self):
         self.make_repo(extra=DOCKER_CONF)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run one task card with /go in a sandbox and accept the result.
 
-    python3 .claude/scripts/runner.py <slug> [--base <branch>]
+    python3 .claude/scripts/runner.py <slug> [--base <branch> | --accept-only]
 
 The runner is a plain program, not an agent. It clones the repository into a
 sandbox, runs `claude -p "/go <slug> --runner"` there, checks the result in a fresh
@@ -12,6 +12,12 @@ The task starts from the integration branch (main or dev), or from the branch na
 by --base: the branch of another task or an attempt. In the sandbox the integration
 branch points to the commit of the base, and the checks before the run take it.
 With MERGE_MODE=pr a base found on origin is also the target of the pull request.
+
+--accept-only starts no agent: it takes the finished task branch from the sandbox of
+the last run of the task, runs the checks before on the base of that run and the
+checks after on the branch, and delivers the branch as a run of the agent would.
+After `check-failed` because of a wrong acceptance script, the fixed script is
+checked this way. The sandbox stays until a run delivers the task.
 
 Settings in .claude/workflow.conf: RUNNER_CHECK (project check, a shell command),
 RUNNER_TIMEOUT (minutes, for the agent and for each check), RUNNER_ISOLATION (none or
@@ -698,14 +704,18 @@ def proxy_main():
 
 
 class Runner:
-    def __init__(self, slug, base=None):
+    def __init__(self, slug, base=None, accept_only=False):
         self.slug = slug
         self.branch = f"feature/{slug}"
         # The branch the task starts from; None – the integration branch.
         self.base_name = base
+        # No agent: the checks of the finished branch of a kept sandbox.
+        self.accept_only = accept_only
         self.started = time.monotonic()
         self.agent_stopped = False
         self.check_logs = []
+        # The acceptance script, read by load_checks().
+        self.accept = None
         self.token = None
         self.image = None
         self.image_name = None
@@ -721,7 +731,10 @@ class Runner:
         self.result = {
             "status": "error",
             "task": slug,
+            "mode": "accept-only" if accept_only else "agent",
             "base": base,
+            # The base commit as the runner saw it: --accept-only trusts only this.
+            "base_commit": None,
             "branch": None,
             "commits": [],
             "pull_request": None,
@@ -759,16 +772,26 @@ class Runner:
 
     def prepare_isolation(self):
         """The tools, the token and, for docker, the image."""
-        # Without ps the runner could not stop the agent.
-        for tool in ("docker" if self.isolation == "docker" else "claude", "ps"):
+        agent = not self.accept_only
+        # Without ps the runner could not stop the agent or a check.
+        tools = ["ps"]
+        if self.isolation == "docker":
+            tools.append("docker")
+        elif agent:
+            tools.append("claude")
+        for tool in tools:
             if not shutil.which(tool):
                 raise RunError(f"{tool} is not installed")
-        if self.isolation == "none":
+        if self.isolation == "none" and agent:
             for name in FOREIGN_AUTH:
                 if os.environ.get(name):
                     raise RunError(f"{name} is set: the run would not use the subscription")
             self.token = os.environ.get(TOKEN) or None
-            self.secrets += [self.token] if self.token else []
+        else:
+            # Without the agent only to find it in the commits and to hide it.
+            self.token = os.environ.get(TOKEN) or self.read_token()
+        self.secrets += [self.token] if self.token else []
+        if self.isolation == "none":
             return
         # Only the token goes into a container, not the rest of this environment.
         done = run(["docker", "version", "--format", "{{.Server.Version}}"], ROOT, NETWORK_TIMEOUT)
@@ -783,13 +806,11 @@ class Runner:
                 f"RUNNER_NETWORK=allowlist needs Docker {DOCKER_MIN} or newer,"
                 f" the server has {done.out.strip()}"
             )
-        self.token = os.environ.get(TOKEN) or self.read_token()
-        if not self.token:
+        if agent and not self.token:
             raise RunError(
                 f"no {TOKEN}: run `claude setup-token`, then set the variable"
                 f" or write the token to {TOKEN_FILE}"
             )
-        self.secrets.append(self.token)
         self.read_owner_proxy()
         self.prepare_network()
         self.prepare_image()
@@ -1084,22 +1105,23 @@ class Runner:
         # The integration branch as origin knows it (MERGE_MODE=local: as it is here).
         self.integration = self.base
         self.pr_target = self.target
-        if self.base_name in (None, self.target):
+        if self.accept_only:
+            self.load_sandbox()
+        elif self.base_name in (None, self.target):
             self.base_name = self.target
         else:
             self.find_base()
         self.result["base"] = self.base_name
+        self.result["base_commit"] = self.base
         # Another branch than the integration one is the base.
         self.other_base = self.base_name != self.target
 
-        # Where the result of /close appears in the sandbox.
-        if self.pull_request:
-            self.source, self.source_ref = self.origin, f"refs/heads/{self.branch}"
-        else:
-            self.source, self.source_ref = self.work, f"refs/heads/{self.target}"
+        if not self.accept_only:
+            self.set_source()
 
         # The run follows the settings of the base commit, not of the working copy.
-        text = blob(self.base, CONF)
+        # --accept-only: the base commit is in the sandbox, load_done_card() fetches it.
+        text = blob(self.base, CONF, cwd=self.origin if self.accept_only else ROOT)
         if text is None:
             raise RunError(f"{CONF} is not in git: the sandbox would have no workflow")
         self.conf = read_conf(text)
@@ -1130,12 +1152,23 @@ class Runner:
             if not self.hosting:
                 raise RunError("workflow.sh hosting gives no answer")
 
+    def set_source(self):
+        """Where the result of /close appears in the sandbox."""
+        if self.pull_request:
+            self.source, self.source_ref = self.origin, f"refs/heads/{self.branch}"
+        else:
+            self.source, self.source_ref = self.work, f"refs/heads/{self.target}"
+
+    @staticmethod
+    def on_origin(name):
+        heads = git("ls-remote", "origin", f"refs/heads/{name}").splitlines()
+        return any(line.split("\t")[-1] == f"refs/heads/{name}" for line in heads)
+
     def find_base(self):
         """The branch of --base: on origin first with MERGE_MODE=pr, then here."""
         name = self.base_name
         if self.pull_request:
-            heads = git("ls-remote", "origin", f"refs/heads/{name}").splitlines()
-            if any(line.split("\t")[-1] == f"refs/heads/{name}" for line in heads):
+            if self.on_origin(name):
                 self.base_ref = f"refs/remotes/origin/{name}"
                 git("fetch", "-q", "origin", f"+refs/heads/{name}:{self.base_ref}")
                 self.base = rev(self.base_ref)
@@ -1160,6 +1193,93 @@ class Runner:
                 f"the base {name} does not contain {self.target}: rebase the task branch"
                 f" onto {self.target} before the command of next"
             )
+
+    # --- The sandbox of an earlier run (--accept-only) ---
+
+    def find_sandbox(self):
+        """The sandbox of the newest run of the task that kept one, and its result."""
+        runs = []
+        for path in self.project_dir.glob("*/result.json"):
+            try:
+                found = json.loads(path.read_text(encoding="utf-8"))
+                stamp = path.stat().st_mtime_ns
+            except (OSError, ValueError):
+                continue
+            # By the field: the folder of "a" is a prefix of the folders of "a-b".
+            if isinstance(found, dict) and found.get("task") == self.slug:
+                runs.append((stamp, path.parent.name, found))
+        for _, name, found in sorted(runs, reverse=True):
+            if found.get("status") == "finished":
+                raise RunError(f"the run {name} has delivered {self.slug}: nothing to accept")
+            sandbox = Path(found["sandbox"]) if found.get("sandbox") else None
+            # Only a sandbox of the runner: result.json is a file anyone may edit.
+            if (
+                sandbox
+                and sandbox.parent == self.project_dir
+                and (sandbox / "origin.git").is_dir()
+                and (sandbox / "work").is_dir()
+            ):
+                return sandbox, found
+        raise RunError(f"no kept sandbox of {self.slug}: run the agent first")
+
+    def load_sandbox(self):
+        """The base and the finished branch of the kept sandbox."""
+        sandbox, found = self.find_sandbox()
+        self.origin, self.work = sandbox / "origin.git", sandbox / "work"
+        self.result["sandbox"] = str(sandbox)
+        log(f"accept only: the sandbox {sandbox}")
+        # The base of that run as its result.json names it: the agent could move the
+        # branches of the sandbox and so choose the settings and the base of the checks.
+        self.base = found.get("base_commit")
+        if (
+            not isinstance(self.base, str)
+            or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", self.base)
+            or rev(self.base, cwd=self.origin) != self.base
+        ):
+            raise RunError(f"the sandbox {sandbox.name} has no base commit of its run")
+        self.base_name = found.get("base") or self.target
+        self.set_source()
+        if self.pull_request and self.base_name != self.target:
+            if self.on_origin(self.base_name):
+                self.pr_target = self.base_name
+            else:
+                self.result["notes"].append(
+                    f"the base {self.base_name} is not on origin: the pull request goes to"
+                    f" {self.target} and carries the commits of the base"
+                )
+
+    def fetch_objects(self, source, ref):
+        """The commits of a ref of the sandbox, without a ref here."""
+        self.git_local("fetch", "-q", "--no-tags", "--no-write-fetch-head", str(source), ref)
+
+    def load_done_card(self):
+        """The finished branch, its card, and the owner's copy the card came from."""
+        self.card = f"{self.conf['TASKS_DIR']}/{self.slug}.md"
+        self.card_file = ROOT / self.card
+        self.tip = rev(self.source_ref, cwd=self.source)
+        reason = self.not_closed()
+        if reason:
+            name = Path(self.result["sandbox"]).name
+            raise RunError(f"the task in the sandbox {name} is not finished: {reason}")
+        # The image, the card and the delivery read the commits here; the tip
+        # contains the base.
+        self.fetch_objects(self.source, self.source_ref)
+        self.owner_commit = rev(f"refs/heads/{self.branch}")
+        self.check_branch()
+        changes = git("rev-list", f"{self.base}..{self.tip}", "--", self.card).splitlines()
+        # The commit before the deletion holds the last version of the card.
+        last = blob(f"{changes[0]}^", self.card) if changes else None
+        self.title = (card_fields(last) if last else {}).get("title") or self.slug
+        # The first version is the owner's copy the agent run started with.
+        in_sandbox = blob(changes[-1], self.card) if changes else None
+        status = git("status", "--porcelain", "--untracked-files=all", "--", self.card)
+        self.card_untracked = status.startswith("??")
+        edited = self.card_file.read_bytes() if status and self.card_file.exists() else None
+        self.card_content = edited
+        # clean_up() removes the owner's copy only if it is in the branch as it is.
+        self.card_edited = edited is not None and edited == in_sandbox
+
+    # --- The card ---
 
     def load_card(self):
         self.card = f"{self.conf['TASKS_DIR']}/{self.slug}.md"
@@ -1235,6 +1355,11 @@ class Runner:
             return
         if self.checked_out():
             raise RunError(f"{self.branch} is checked out: switch to {self.target} first")
+        if self.accept_only:
+            # The delivery moves the branch forward only.
+            if git_try("merge-base", "--is-ancestor", self.owner_commit, self.tip).code != 0:
+                raise RunError(f"{self.branch} here is not in the branch of the sandbox")
+            return
         # The agent would work without the changes of the base.
         contains = ("merge-base", "--is-ancestor", self.base, self.owner_commit)
         if self.other_base and git_try(*contains).code != 0:
@@ -1259,6 +1384,8 @@ class Runner:
                 self.result["checks"].append({"name": name, "before": None, "after": None})
         if not self.result["checks"]:
             raise RunError(f"nothing to accept with: no RUNNER_CHECK, no {self.accept_file.name}")
+        if self.accept_only and self.accept is None:
+            raise RunError(f"--accept-only checks a script: no {self.accept_file.name}")
 
     def run_check(self, check, checkout, stage):
         log(f"{check['name']} check, {stage} the run")
@@ -1354,9 +1481,13 @@ class Runner:
             return "the agent gave no result"
         if last.get("is_error"):
             return "the agent ended with an error"
+        self.tip = rev(self.source_ref, cwd=self.source)
+        return self.not_closed()
+
+    def not_closed(self):
+        """Why the task branch at self.tip is not a closed task, or None."""
         if git("status", "--porcelain", cwd=self.work):
             return "uncommitted changes are left"
-        self.tip = rev(self.source_ref, cwd=self.source)
         if not self.tip or self.tip == self.base:
             return "the task branch is not closed"
         if blob(self.tip, self.card, cwd=self.source) is not None:
@@ -1594,18 +1725,17 @@ class Runner:
     def execute(self):
         self.lock()
         self.load_settings()
-        self.load_card()
+        if self.accept_only:
+            self.load_done_card()
+        else:
+            self.load_card()
         self.load_checks()
         self.prepare_isolation()
-        self.check_login()
-        self.prepare_sandbox()
-        try:
+        if self.accept_only:
+            # The sandbox holds the work of the agent: it stays until the delivery.
             self.run_checks(self.origin, self.base, "before", self.judge_before)
-        except BaseException:
-            # The agent did not start: the clones hold nothing to look at.
-            self.remove_clones()
-            raise
-        self.run_agent()
+        else:
+            self.run_agent_in_sandbox()
         # Before the checks: their containers must not get the token either.
         self.check_secret()
         self.accept_result()
@@ -1617,9 +1747,20 @@ class Runner:
             # A failed clean-up does not undo a delivered task.
             self.result["notes"].append(f"clean-up failed: {error}")
 
+    def run_agent_in_sandbox(self):
+        self.check_login()
+        self.prepare_sandbox()
+        try:
+            self.run_checks(self.origin, self.base, "before", self.judge_before)
+        except BaseException:
+            # The agent did not start: the clones hold nothing to look at.
+            self.remove_clones()
+            raise
+        self.run_agent()
+
     def save(self):
         """Write what could not be on disk while the agent worked, then the result."""
-        if self.agent_stopped and self.accept is not None:
+        if (self.agent_stopped or self.accept_only) and self.accept is not None:
             (self.run_dir / "accept.sh").write_bytes(self.accept)
         for name, text in self.check_logs:
             (self.run_dir / name).write_text(self.mask(text), encoding="utf-8")
@@ -1679,14 +1820,26 @@ def main(arguments):
     if arguments == ["--proxy"]:
         proxy_main()
         return 0
-    usage = "Usage: python3 .claude/scripts/runner.py <slug> [--base <branch>]"
+    usage = (
+        "Usage: python3 .claude/scripts/runner.py <slug> [--base <branch> | --accept-only]"
+    )
     base = None
-    if len(arguments) == 3 and arguments[1] == "--base":
-        base = arguments[2]
-    elif len(arguments) != 1:
-        arguments = []
+    accept_only = False
+    options = arguments[1:]
+    while options:
+        if options[0] == "--accept-only" and not accept_only:
+            accept_only, options = True, options[1:]
+        elif options[0] == "--base" and len(options) > 1 and base is None:
+            base, options = options[1], options[2:]
+        else:
+            arguments = []
+            break
     if not arguments or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", arguments[0]):
         print(usage, file=sys.stderr)
+        return 2
+    if accept_only and base is not None:
+        refusal = "--base and --accept-only do not go together: the sandbox knows the base"
+        print(f"runner: {refusal}\n{usage}", file=sys.stderr)
         return 2
     # Before any git command: a value like "--upload-pack=..." must never reach git.
     refusal = base_refusal(base, f"feature/{arguments[0]}") if base is not None else None
@@ -1697,7 +1850,7 @@ def main(arguments):
         # nohup ignores SIGHUP on purpose: keep that.
         if name != signal.SIGHUP or signal.getsignal(name) != signal.SIG_IGN:
             signal.signal(name, interrupt)
-    runner = Runner(arguments[0], base)
+    runner = Runner(arguments[0], base, accept_only)
     try:
         runner.execute()
     except RunError as error:
