@@ -143,6 +143,9 @@ GIT_LOCAL = (
 )
 
 
+# The task branch of the sandbox in the inspection repository of the runner.
+INSPECTED = "refs/inspected/tip"
+
 # A branch name the runner accepts for --base: no option, no ref path, no commit.
 BRANCH_PATTERN = r"[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*"
 COMMIT_PATTERN = r"[0-9a-f]{7,40}"
@@ -301,7 +304,7 @@ def run(command, cwd, timeout, env=None, container=None, stdin=subprocess.DEVNUL
         return Done(code, *texts)
 
 
-def git_env():
+def git_env(extra=None):
     env = clean_env()
     configured = run(["git", "config", "core.sshCommand"], ROOT, NETWORK_TIMEOUT).out.strip()
     ssh = env.get("GIT_SSH_COMMAND") or configured or "ssh"
@@ -309,16 +312,21 @@ def git_env():
         GIT_TERMINAL_PROMPT="0",
         GIT_SSH_COMMAND=f"{ssh} -o BatchMode=yes",
         GH_PROMPT_DISABLED="1",
+        # The commits as they are: the agent can write refs/replace in the sandbox.
+        GIT_NO_REPLACE_OBJECTS="1",
+        # No fetch of a missing object with the remote settings of a clone (git 2.45+).
+        GIT_NO_LAZY_FETCH="1",
     )
+    env.update(extra or {})
     return env
 
 
-def git_try(*args, cwd=ROOT, timeout=NETWORK_TIMEOUT):
-    return run(["git", *args], cwd, timeout, git_env())
+def git_try(*args, cwd=ROOT, timeout=NETWORK_TIMEOUT, env=None, stdin=subprocess.DEVNULL):
+    return run(["git", *args], cwd, timeout, git_env(env), stdin=stdin)
 
 
-def git(*args, cwd=ROOT, timeout=NETWORK_TIMEOUT):
-    done = git_try(*args, cwd=cwd, timeout=timeout)
+def git(*args, cwd=ROOT, timeout=NETWORK_TIMEOUT, env=None):
+    done = git_try(*args, cwd=cwd, timeout=timeout, env=env)
     if done.code is None:
         raise RunError(f"git {args[0]} did not answer in {timeout:g} s")
     if done.code != 0:
@@ -334,10 +342,11 @@ def rev(ref, cwd=ROOT):
 
 def blob(commit, path, cwd=ROOT):
     """The bytes of a file in a commit, or None."""
+    # cat-file, not show: the bytes as committed, never a tree listing.
     shown = subprocess.run(
-        ["git", "show", f"{commit}:{path}"],
+        ["git", "cat-file", "blob", f"{commit}:{path}"],
         cwd=cwd,
-        env=clean_env(),
+        env={**clean_env(), "GIT_NO_REPLACE_OBJECTS": "1", "GIT_NO_LAZY_FETCH": "1"},
         stdin=subprocess.DEVNULL,
         capture_output=True,
         check=False,
@@ -760,6 +769,8 @@ class Runner:
         self.origin = self.run_dir / "origin.git"
         self.work = self.run_dir / "work"
         self.log_file = self.run_dir / "run.jsonl"
+        # The repository that reads the commits of the sandbox, see inspection().
+        self.inspect_dir = None
 
     # --- Before the run ---
 
@@ -1120,8 +1131,8 @@ class Runner:
             self.set_source()
 
         # The run follows the settings of the base commit, not of the working copy.
-        # --accept-only: the base commit is in the sandbox, load_done_card() fetches it.
-        text = blob(self.base, CONF, cwd=self.origin if self.accept_only else ROOT)
+        # --accept-only: the base commit is in the sandbox, load_sandbox() fetched it.
+        text = blob(self.base, CONF, cwd=self.inspection() if self.accept_only else ROOT)
         if text is None:
             raise RunError(f"{CONF} is not in git: the sandbox would have no workflow")
         self.conf = read_conf(text)
@@ -1231,11 +1242,16 @@ class Runner:
         # The base of that run as its result.json names it: the agent could move the
         # branches of the sandbox and so choose the settings and the base of the checks.
         self.base = found.get("base_commit")
-        if (
-            not isinstance(self.base, str)
-            or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", self.base)
-            or rev(self.base, cwd=self.origin) != self.base
-        ):
+        commit = r"[0-9a-f]{40}|[0-9a-f]{64}"
+        if not isinstance(self.base, str) or not re.fullmatch(commit, self.base):
+            raise RunError(f"the sandbox {sandbox.name} has no base commit of its run")
+        # The commits of the sandbox are read in the inspection repository only. Before
+        # the settings, so no time limit of the run yet: the owner's objects are there.
+        git(
+            "fetch", "-q", "--no-tags", "--no-write-fetch-head", str(self.origin),
+            "+refs/heads/*:refs/sandbox/*", cwd=self.inspection(),
+        )  # fmt: skip
+        if rev(self.base, cwd=self.inspection()) != self.base:
             raise RunError(f"the sandbox {sandbox.name} has no base commit of its run")
         self.base_name = found.get("base") or self.target
         self.set_source()
@@ -1248,22 +1264,114 @@ class Runner:
                     f" {self.target} and carries the commits of the base"
                 )
 
-    def fetch_objects(self, source, ref):
-        """The commits of a ref of the sandbox, without a ref here."""
-        self.git_local("fetch", "-q", "--no-tags", "--no-write-fetch-head", str(source), ref)
+    # --- Reading the sandbox ---
+    # The agent writes the settings, the attributes, the hooks and the refs of the
+    # clones, and git of the host would run the commands they name: core.fsmonitor,
+    # filters, textconv, hooks. So in a clone the runner runs only rev-parse and
+    # upload-pack (a fetch from it), which run none of them. Everything else reads
+    # the commits in a repository of the runner, and `git status` of the work clone
+    # takes a git directory of the runner.
+
+    def inspection(self):
+        """A bare repository of the runner, outside the sandbox, with the owner's objects."""
+        if self.inspect_dir is None:
+            self.inspect_dir = tempfile.TemporaryDirectory(prefix="runner-inspect-")
+            path = Path(self.inspect_dir.name)
+            git("init", "-q", "--bare", f"--object-format={self.object_format()}", str(path))
+            common = git("rev-parse", "--path-format=absolute", "--git-common-dir")
+            # Objects of the agent come only by a fetch: it checks them.
+            (path / "objects/info/alternates").write_text(f"{common}/objects\n")
+        return Path(self.inspect_dir.name)
+
+    @staticmethod
+    def object_format():
+        """sha1 or sha256: a repository of the runner reads the objects of the owner."""
+        return git("rev-parse", "--show-object-format") or "sha1"
+
+    def close_inspection(self):
+        if self.inspect_dir is not None:
+            self.inspect_dir.cleanup()
+            self.inspect_dir = None
+
+    def take_tip(self):
+        """Fetch the task branch of the sandbox for reading; its commit, or None."""
+        if self.sandbox_ref(self.source, self.source_ref) is None:
+            return None
+        ref = f"+{self.source_ref}:{INSPECTED}"
+        self.git_local(
+            "fetch", "-q", "--no-tags", "--no-write-fetch-head", str(self.source), ref,
+            cwd=self.inspection(),
+        )  # fmt: skip
+        return rev(INSPECTED, cwd=self.inspection())
+
+    def sandbox_ref(self, repo, ref):
+        """The object a ref of a clone of the sandbox names, or None."""
+        # ls-remote, not rev-parse: rev-parse reads the object, and a missing object
+        # of a partial clone runs a fetch with the remote settings of the agent.
+        listed = self.git_local("ls-remote", str(repo), ref)
+        for line in listed.splitlines():
+            oid, _, name = line.partition("\t")
+            if name == ref:
+                return oid
+        return None
+
+    def fetch_objects(self):
+        """The commits of the inspected task branch, without a ref here."""
+        self.git_local(
+            "fetch", "-q", "--no-tags", "--no-write-fetch-head",
+            str(self.inspection()), INSPECTED,
+        )  # fmt: skip
+
+    def worktree_changes(self):
+        """`git status` of the work clone without its settings, hooks and attributes."""
+        found = git(
+            "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir",
+            cwd=self.work,
+        ).splitlines()  # fmt: skip
+        git_dir, common = map(Path, found)
+        head = self.sandbox_ref(self.work, "HEAD")
+        with tempfile.TemporaryDirectory(prefix="runner-status-") as folder:
+            scratch = Path(folder) / "git"
+            git("init", "-q", "--bare", f"--object-format={self.object_format()}", str(scratch))
+            (scratch / "objects/info/alternates").write_text(f"{common}/objects\n")
+            if head:
+                (scratch / "HEAD").write_text(f"{head}\n")
+            # The index and the excluded files of the clone are data, not commands.
+            for path in (git_dir / "index", *git_dir.glob("sharedindex.*")):
+                if path.is_file():
+                    shutil.copyfile(path, scratch / path.name)
+            if (common / "info/exclude").is_file():
+                # A template of `git init` without info/ leaves no such folder.
+                (scratch / "info").mkdir(exist_ok=True)
+                shutil.copyfile(common / "info/exclude", scratch / "info/exclude")
+            settings = {
+                "core.fsmonitor": "false",
+                "core.untrackedCache": "false",
+                "status.submoduleSummary": "false",
+            }
+            env = {"GIT_DIR": str(scratch), "GIT_WORK_TREE": str(self.work)}
+            env["GIT_CONFIG_COUNT"] = str(len(settings))
+            for number, (key, value) in enumerate(settings.items()):
+                env[f"GIT_CONFIG_KEY_{number}"] = key
+                env[f"GIT_CONFIG_VALUE_{number}"] = value
+            # A dirty submodule would run git with the settings of the submodule.
+            return git(
+                "status", "--porcelain", "--ignore-submodules=dirty",
+                cwd=folder, timeout=self.timeout, env=env,
+            )  # fmt: skip
 
     def load_done_card(self):
         """The finished branch, its card, and the owner's copy the card came from."""
         self.card = f"{self.conf['TASKS_DIR']}/{self.slug}.md"
         self.card_file = ROOT / self.card
-        self.tip = rev(self.source_ref, cwd=self.source)
+        self.tip = self.take_tip()
         reason = self.not_closed()
         if reason:
             name = Path(self.result["sandbox"]).name
             raise RunError(f"the task in the sandbox {name} is not finished: {reason}")
         # The image, the card and the delivery read the commits here; the tip
         # contains the base.
-        self.fetch_objects(self.source, self.source_ref)
+        self.fetch_objects()
         self.owner_commit = rev(f"refs/heads/{self.branch}")
         self.check_branch()
         changes = git("rev-list", f"{self.base}..{self.tip}", "--", self.card).splitlines()
@@ -1481,18 +1589,19 @@ class Runner:
             return "the agent gave no result"
         if last.get("is_error"):
             return "the agent ended with an error"
-        self.tip = rev(self.source_ref, cwd=self.source)
+        self.tip = self.take_tip()
         return self.not_closed()
 
     def not_closed(self):
         """Why the task branch at self.tip is not a closed task, or None."""
-        if git("status", "--porcelain", cwd=self.work):
+        if self.worktree_changes():
             return "uncommitted changes are left"
         if not self.tip or self.tip == self.base:
             return "the task branch is not closed"
-        if blob(self.tip, self.card, cwd=self.source) is not None:
+        inspect = self.inspection()
+        if blob(self.tip, self.card, cwd=inspect) is not None:
             return "the card is not deleted"
-        if git_try("merge-base", "--is-ancestor", self.base, self.tip, cwd=self.source).code != 0:
+        if git_try("merge-base", "--is-ancestor", self.base, self.tip, cwd=inspect).code != 0:
             return "the result does not contain the base commit"
         return None
 
@@ -1613,16 +1722,34 @@ class Runner:
         """The branch goes to the hosting: it must not carry the token."""
         if not self.token:
             return
-        commits = f"{self.base}..{self.tip}"
-        history = self.git_local(
-            "log", "-p", "-m", "--text", "--format=%B", commits, cwd=self.source
-        )
-        if self.token in history:
+        # The raw objects, not `git log -p`: no textconv, no re-encoding, no signatures.
+        inspect = self.inspection()
+        objects = self.git_local(
+            "rev-list", "--objects", "--no-object-names", f"{self.base}..{self.tip}",
+            cwd=inspect,
+        )  # fmt: skip
+        with tempfile.TemporaryFile() as names:
+            names.write(f"{objects}\n".encode())
+            names.seek(0)
+            shown = git_try("cat-file", "--batch", cwd=inspect, timeout=self.timeout, stdin=names)
+        if shown.code != 0:
+            raise RunError(f"git cat-file cannot read the commits of the task: {shown.err[-500:]}")
+        if self.token in shown.out:
             raise RunError(f"the commits of the task contain {TOKEN}")
+        # A message in another charset, UTF-7 for one, keeps the token out of the raw
+        # bytes, and the hosting decodes it back.
+        header = self.git_local(
+            "log", "--no-show-signature", "--format=%H %e", f"{self.base}..{self.tip}",
+            cwd=inspect,
+        )  # fmt: skip
+        for line in header.splitlines():
+            commit, _, encoding = line.partition(" ")
+            if encoding and encoding.lower().replace("-", "") != "utf8":
+                raise RunError(f"the commit {commit[:12]} of the task is in {encoding}, not UTF-8")
 
     def deliver(self):
         """Bring the result into the owner's repository as the task branch."""
-        git("fetch", "-q", "--no-tags", "--no-write-fetch-head", str(self.source), self.source_ref)
+        self.fetch_objects()
         if self.checked_out():
             raise RunError(f"{self.branch} was checked out during the run")
         moved = git_try(
@@ -1874,6 +2001,10 @@ def main(arguments):
         runner.release_image()
     except Exception as error:  # the result matters more than a tag left behind
         runner.result["notes"].append(f"the image tag is not removed: {error}")
+    try:
+        runner.close_inspection()
+    except OSError as error:
+        runner.result["notes"].append(f"the inspection repository is not removed: {error}")
     runner.save()
     log(f"{runner.result['status']}: {runner.result['reason'] or runner.branch}")
     return 0 if runner.result["status"] == "finished" else 1
