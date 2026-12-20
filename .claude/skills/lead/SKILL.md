@@ -75,7 +75,8 @@ Tell the owner the chosen path in one sentence. The owner can change it.
    step 1, and what the run does: pushes the branch, opens a pull request with
    `MERGE_MODE=pr`, uses the subscription. End with the question.
    Without an explicit «yes» the runner does not start. The «yes» also confirms the
-   statement of the request.
+   statement of the request. A batch gets one «yes» for all its tasks and one pull
+   request at the end, see «Batch».
 7. **Run.** On the integration branch, from the repository root, in the background
    (Bash with `run_in_background`):
 
@@ -170,6 +171,69 @@ A run lost by your own mistake (started before the second opinion) does not coun
 the report names it on a separate line. At the limit, set `waits:` on the card, say
 why the attempts failed, and propose: rewrite the card, split the task, or drop it.
 
+## Batch
+
+A batch is a list of tasks the owner named for one go: a night queue. The owner gives
+one «yes» to the whole list in step 6, and in the morning gets one pull request. A
+single task without a batch goes as above: its own pull request.
+
+Steps 1–6 go for each task of the batch before the first run. Step 6 shows all the
+tasks in one message and asks one question. The batch has a name: the branch of the
+batch is `feature/<batch-name>`.
+
+1. **Chain.** The tasks run one after another, also the independent ones: the agent
+   of the task solves a conflict with the earlier tasks, not you at the end. Order by
+   `depends`, then by `priority`. The first task starts from the integration branch,
+   each next one from the branch of the last accepted task:
+
+   ```bash
+   python3 .claude/scripts/runner.py <slug> --no-pr
+   python3 .claude/scripts/runner.py <next-slug> --base feature/<slug> --no-pr
+   ```
+
+   With `--no-pr` the runner pushes the task branch with `MERGE_MODE=pr` and opens no
+   pull request; `next` of the result is `null`. The `/close` of the sandbox has
+   deleted the card with `Closes-Task: <slug>`, so the branch of the batch carries
+   the trailers of all accepted tasks. Every run of a batch task carries `--no-pr`:
+   also a repeat from an attempt and `--accept-only` after `check-failed`.
+2. **Review and keep the checks.** Steps 8 and 9 go for each task as usual, before
+   the next task starts: the commit with the kept checks goes on the task branch and
+   is pushed, so the next task starts from it. Do not open a pull request of the task
+   and do not wait for a merge.
+3. **A task not accepted.** The next task starts from the last accepted branch. Skip
+   the tasks whose `depends` names a task not accepted. Do not stop the queue; name
+   the skipped tasks in the final report. A repeat goes by «Run limits».
+4. **A decision of the owner.** When a task needs the owner (the acceptance failed
+   because of a change of behaviour or of a contract), do not deliver its branch and
+   do not change the script. Set `waits: owner's decision: <question>` on its card,
+   take the next independent task and put the question into the final report. The
+   owner answers all the questions of the batch at once. Do not wait for the owner.
+   When no independent task is left, send the owner a notification with the
+   questions.
+5. **Batch branch.** After the last task create `feature/<batch-name>` from the last
+   accepted branch. Run the full project checks there. Then follow steps 1–6 of
+   `.claude/skills/close/SKILL.md`: no card on this branch, so step 3 is skipped. The
+   description of the pull request lists the tasks of the batch, each with its slug
+   and title, the skipped tasks and the questions. It asks to keep every
+   `Closes-Task:` line in a squash merge: otherwise `workflow.sh done` misses tasks.
+6. **After the merge.** One watcher for the batch branch:
+   `.claude/scripts/workflow.sh watch-merge feature/<batch-name> <target>`. On
+   `MERGED` run `workflow.sh finish-merge feature/<batch-name> <target>`: it also
+   deletes the branches of the tasks of the batch, here and on `origin`, when the
+   batch branch holds them. Check that `workflow.sh done` shows every task of the
+   batch.
+
+With `MERGE_MODE=local` the chain is the same, and nothing is pushed. In step 5 the
+steps of `/close` merge the batch branch into the target: run them only after the
+owner agrees, as in step 10. Then delete the branch `feature/<slug>` of each accepted
+task with `git branch -d`, and its attempts `attempt/<slug>-<n>` by the command of
+step 5 of `/close`.
+
+Your own work by hand during the queue (documents, cards) that blocks no task goes
+into one branch of its own and one pull request at the end of the day or of the
+batch, never a separate pull request in the middle of the queue: it moves the
+integration branch, and the task branches would need a rebase.
+
 ## Acceptance rules
 
 - The script checks the result, not the way: the agent chooses the solution.
@@ -216,7 +280,8 @@ The owner may read from a phone.
 
 ## Constraints
 
-- Do only the tasks the owner asked for or named. Never pick a task yourself.
+- Do only the tasks the owner asked for or named. Never pick a task yourself. A batch
+  holds only the tasks the owner named in the «yes».
 - Never merge a pull request and never push `main`, `dev` or tags.
 - Never weaken the acceptance script after the run to accept a result.
 - Decisions that may deserve an ADR go to the report as ADR candidates

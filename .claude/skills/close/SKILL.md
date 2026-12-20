@@ -227,12 +227,18 @@ deletes the local task branch and the attempt branches `attempt/<slug>-<n>` of t
 task. The slug comes from the `Closes-Task:` line of the branch, otherwise from the
 branch name. If another branch is checked out, it stays checked out. An attempt that
 git keeps (checked out in a worktree) is named in the output as kept.
+
+A batch branch of `/lead` carries several `Closes-Task:` lines. The command then also
+deletes the branch `feature/<slug>` of each task, here and on `origin`, when the batch
+branch holds its work. A task branch with other work stays and is named in the output
+as kept.
 If the command refuses (uncommitted changes, commits in the local target that are not
 on the remote) – report its output and stop. Never reset the target.
 
 ```text
 Merged: <branch> → <target>, local branch deleted.
   Attempts: <deleted attempt branches or "none">
+  Task branches: <deleted and kept task branches of a batch, or "none">
 ```
 
 ## Constraints
