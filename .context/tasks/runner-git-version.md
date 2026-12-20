@@ -56,7 +56,7 @@ Runner проверяет версию git до прогона. Если git с�
 
 ### Context
 `run_checks()` и `commit_attempt()` защищают хост от атрибутов дерева агента через
-`GIT_ATTR_SOURCE`. Git старше 2.40 не знает эту переменную. Runner проверяет версию
+`GIT_ATTR_SOURCE`. Git старше 2.41 не знает эту переменную. Runner проверяет версию
 git хоста до всех остальных шагов.
 Depends on: –
 
@@ -66,16 +66,17 @@ Depends on: –
 2. Функция `check_git()` кончается `RunError("git is not installed")`, если
    `shutil.which("git")` не находит git. Иначе она запускает `git version` через
    `run()` и кончается `RunError`, если git не ответил, вернул ненулевой код, вывод не читается или
-   версия меньше `(2, 40)`. Причина называет вывод git и минимальную версию 2.40.
+   версия меньше `(2, 41)`. Причина называет вывод git и минимальную версию 2.41.
 3. `Runner.execute()` вызывает `check_git()` первым шагом, до `lock()`.
 4. Копия в `template/.claude/scripts/runner.py`.
 5. Тесты в классе `RunnerTest` файла `scripts/tests/test_runner.py`: разбор строк `git_version` (суффиксы,
    `2.45.GIT`, 3.x, 2.5, 2.100, мусор) и прогон с поддельным `git` в `PATH`: 2.39 и
    нечитаемый вывод дают `error`, агент не запущен, ветки задачи нет ни в репозитории,
-   ни на `origin`; 2.39 с `--accept-only` дает `error`; 2.40.0 проходит. Поддельный
+   ни на `origin`; 2.40.0 тоже дает `error`; 2.39 с `--accept-only` дает `error`;
+   2.41.0 проходит. Поддельный
    `git` лежит в отдельном каталоге и попадает только в `PATH` runner. Все команды,
    кроме `git version`, он передает настоящему git.
-6. `SETUP.md`, раздел `## Prerequisites`: git 2.40 или новее для runner.
+6. `SETUP.md`, раздел `## Prerequisites`: git 2.41 или новее для runner.
    `template/WORKFLOW.md`, раздел `## Runner`: та же строка рядом с Python 3.9.
 
 ### Files
@@ -98,3 +99,8 @@ Edit:
 - `diff .claude/scripts/runner.py template/.claude/scripts/runner.py` пуст.
 
 ### Changes along the way
+- Минимальная версия git – 2.41, а не 2.40. Git 2.40 научил только
+  `git check-attr` читать атрибуты из дерева. Переменная `GIT_ATTR_SOURCE` и опция
+  `--attr-source` появились в git 2.41 (RelNotes 2.41.0, строка 116). На git 2.40
+  runner работал бы без защиты.
+- `template/WORKFLOW.md`, раздел `## Runner`, называет git 2.41 рядом с Python 3.9.
