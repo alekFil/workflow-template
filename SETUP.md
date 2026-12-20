@@ -22,8 +22,10 @@ If Claude Code is not yet installed:
 
 ### Git
 
-The runner (`.claude/scripts/runner.py`) needs git 2.41 or newer: it stops with
-`error` on an older git. Check: `git --version`.
+With `RUNNER_ISOLATION=docker` the runner (`.claude/scripts/runner.py`) needs git 2.41
+or newer on the host. An older git takes the attributes of the branch of the agent,
+and they may run filters of your git config. The runner then works on and puts a
+warning into `notes`. Check: `git --version`.
 
 ---
 

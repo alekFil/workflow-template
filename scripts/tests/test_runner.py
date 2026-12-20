@@ -1315,32 +1315,36 @@ class RunnerTest(unittest.TestCase):
         # Only for the runner: the helpers of the test keep the real git.
         return f"{fake}{os.pathsep}{self.env['PATH']}"
 
-    def assert_no_task_branch(self):
-        self.assertEqual(self.git("branch", "--list", BRANCH), "")
-        self.assertNotIn(BRANCH, self.remote_heads())
+    def git_notes(self, result):
+        return [note for note in result["notes"] if "update git to 2.41" in note]
 
-    def test_git_version_too_old(self):
-        self.make_repo()
-        path = self.fake_git("git version 2.40.0.windows.1\n")
-        result = self.assert_refused("needs git 2.41 or newer, found 'git version 2.40.0",
-                                     PATH=path)
-        self.assertIsNone(result["sandbox"])
-        self.assert_no_task_branch()
-        path = self.fake_git("git version 2.39.5 (Apple Git-154)\n")
-        self.assert_refused("needs git 2.41 or newer, found 'git version 2.39.5",
-                            args=("--accept-only",), PATH=path)
-        self.assert_no_task_branch()
+    def test_git_version_too_old_with_docker(self):
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker()
+        result = self.run_runner(PATH=self.fake_git("git version 2.40.0.windows.1\n"))
+        self.assertTrue((self.state / "started").exists(), "the agent did not start")
+        [note] = self.git_notes(result)
+        self.assertIn("'git version 2.40.0.windows.1' is older than 2.41", note)
+        self.assertIn("update git to 2.41", self.err)
 
-    def test_git_version_unreadable(self):
-        self.make_repo()
-        result = self.assert_refused("cannot read the version of git from 'git, but newer'",
-                                     PATH=self.fake_git("git, but newer\n"))
-        self.assertNotIn("Error", result["reason"])
-        self.assert_no_task_branch()
+    def test_git_version_unreadable_with_docker(self):
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker()
+        result = self.run_runner(PATH=self.fake_git("git, but newer\n"))
+        [note] = self.git_notes(result)
+        self.assertIn("git of an unknown version", note)
 
-    def test_git_version_minimum_passes(self):
+    def test_git_version_old_without_docker(self):
+        # Without docker the agent works as the owner: the warning would be noise.
         self.make_repo()
-        self.run_runner(PATH=self.fake_git("git version 2.41.0\n"))
+        result = self.run_runner(PATH=self.fake_git("git version 2.39.5 (Apple Git-154)\n"))
+        self.assertEqual(self.git_notes(result), [])
+
+    def test_git_version_minimum_with_docker(self):
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker()
+        result = self.run_runner(PATH=self.fake_git("git version 2.41.0\n"))
+        self.assertEqual(self.git_notes(result), [])
 
     def test_read_marks(self):
         read_marks = load_runner().read_marks

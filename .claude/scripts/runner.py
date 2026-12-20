@@ -88,7 +88,7 @@ CONF = ".claude/workflow.conf"
 NO_OBJECT = "0" * 40
 NETWORK_TIMEOUT = 120
 # The first git with GIT_ATTR_SOURCE: it keeps the attributes of the agent's tree
-# away from the host.
+# away from the host. An older git gives a warning with docker, not a refusal.
 MIN_GIT = (2, 41)
 STOP_GRACE = 10
 POLL = 0.5
@@ -368,22 +368,24 @@ def git_version(text):
     return (int(found[1]), int(found[2])) if found else None
 
 
-def check_git():
-    """The git of the host must know GIT_ATTR_SOURCE: older ones ignore it silently."""
-    if not shutil.which("git"):
-        raise RunError("git is not installed")
+def git_warning():
+    """A warning when the git of the host may not know GIT_ATTR_SOURCE, or None.
+
+    With docker the host git checks out the branch of the agent: an older git takes
+    the attributes of that branch, and they pick filters of the owner's git config.
+    """
     done = run(["git", "version"], ROOT, NETWORK_TIMEOUT)
-    if done.code is None:
-        raise RunError(f"git version did not answer in {NETWORK_TIMEOUT:g} s")
-    text = done.out.strip()
-    version = git_version(text) if done.code == 0 else None
-    if version is None:
-        output = (text or done.err.strip())[:200]
-        raise RunError(f"cannot read the version of git from {output!r}: the runner needs "
-                       f"git {MIN_GIT[0]}.{MIN_GIT[1]} or newer")
-    if version < MIN_GIT:
-        raise RunError(f"the runner needs git {MIN_GIT[0]}.{MIN_GIT[1]} or newer, "
-                       f"found {text!r}")
+    text = done.out.strip() if done.code == 0 else ""
+    version = git_version(text)
+    if version is not None and version >= MIN_GIT:
+        return None
+    minimum = f"{MIN_GIT[0]}.{MIN_GIT[1]}"
+    found = f"{text[:200]!r}" if version is not None else "of an unknown version"
+    return (
+        f"git {found} is older than {minimum} or unreadable: the attributes of the "
+        f"branch of the agent may run filters of your git config on this machine; "
+        f"update git to {minimum} or newer"
+    )
 
 
 def rev(ref, cwd=ROOT):
@@ -1997,9 +1999,13 @@ class Runner:
         return False
 
     def execute(self):
-        check_git()
         self.lock()
         self.load_settings()
+        if self.isolation == "docker":
+            warning = git_warning()
+            if warning:
+                log(warning)
+                self.result["notes"].append(warning)
         if self.accept_only:
             self.load_done_card()
         else:
