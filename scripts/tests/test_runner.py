@@ -1108,6 +1108,44 @@ class RunnerTest(unittest.TestCase):
                 self.assertEqual(out, "")
                 self.assertIn("--accept-only", err)
 
+    def test_accept_only_takes_only_its_own_commit(self):
+        """Nothing but the commit of the task's own sandbox is accepted."""
+        # The files of the work clone, not the commit, would pass this script.
+        self.make_repo()
+        sandbox = self.fail_by_the_script()["sandbox"]
+        Path(sandbox, "work", "greeting.txt").write_text("HELLO\n")
+        (self.repo / ACCEPT).write_text("grep -q HELLO greeting.txt\n")
+        self.accept_only("error", "uncommitted")
+        self.assertEqual(self.git("branch", "--list", BRANCH), "")
+
+        # A branch of the leader under the task name.
+        self.setUp()
+        self.make_repo()
+        self.fail_by_the_script()
+        leader = self.git("commit-tree", "main^{tree}", "-p", "main", "-m", "the leader's code")
+        self.git("branch", BRANCH, leader)
+        self.accept_only("error", "not in the branch of the sandbox")
+        self.assertEqual(self.git("rev-parse", BRANCH), leader)
+        self.assertEqual(self.git("ls-remote", "origin", BRANCH), "")
+
+        # The sandbox of another task.
+        self.setUp()
+        self.make_repo()
+        other = ".context/tasks/other-task.md"
+        (self.repo / other).write_text(CARD_TEXT.replace("Add a greeting", "Other task"))
+        self.git("add", other)
+        self.git("commit", "-q", "-m", "docs: card other-task")
+        self.git("push", "-q", "origin", "main")
+        (self.repo / ".context/tasks/other-task.accept.sh").write_text(WRONG_ACCEPT)
+        done = subprocess.run(
+            [sys.executable, ".claude/scripts/runner.py", "other-task"], cwd=self.repo,
+            env=self.env, capture_output=True, text=True, timeout=90,
+        )
+        self.assertEqual(json.loads(done.stdout)["status"], "check-failed", done.stderr)
+        (self.state / "started").unlink()
+        self.accept_only("error")
+        self.assertEqual(self.git("branch", "--list", BRANCH), "")
+
     # --- Docker ---
 
     def test_docker_accept_only(self):
