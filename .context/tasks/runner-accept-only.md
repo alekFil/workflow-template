@@ -1,6 +1,6 @@
 ---
 title: "Runner: режим «только приемка» на готовой ветке без нового агента"
-status: next
+status: in-progress
 priority: 2
 created: 2026-12-20
 milestone: factory-remote
@@ -78,3 +78,95 @@ depends: runner-base
 Готово, когда Runner в режиме «только приемка» на ветке с верным кодом и
 исправленным скриптом дает `finished` без запуска агента, а `result.json` называет
 режим.
+
+## Plan
+
+### Context
+
+`runner.py` после `check-failed` оставляет песочницу: `origin.git` и `work` в папке
+прогона, путь в поле `sandbox` в `result.json`. Новый режим берет из нее готовую
+ветку и базу и повторяет только проверки.
+Depends on: `runner-base` (закрыта).
+
+### What to implement
+
+1. `main()`: разбор аргументов `<slug> [--base <branch>] [--accept-only]`.
+   `--base` вместе с `--accept-only` – код выхода 2 до любой команды git.
+2. `Runner(slug, base, accept_only)`; в `result` новое поле `mode`: `agent` или
+   `accept-only`.
+3. `find_sandbox()`: в папке проекта Runner читает `*/result.json` задачи и идет от
+   новых к старым (по времени записи файла), задачу отбирает поле `task`, а не имя
+   папки. Первый прогон со `status: finished` –
+   ошибка «задача уже доставлена». Первый прогон с `sandbox` внутри папки проекта, где
+   есть `origin.git` и `work`, – готовая ветка. Иначе ошибка «нет песочницы».
+4. `load_settings()` в режиме «только приемка»: `origin`, `work` – из песочницы; база –
+   `refs/heads/<target>` в `origin.git` песочницы; имя базы – поле `base` прошлого
+   результата. Цель pull request: база, если она есть на `origin`, иначе
+   интеграционная ветка (общий метод `on_origin()` с `find_base()`). Runner делает
+   fetch базы и вершины в репозиторий владельца без ссылок: настройки и образ берутся
+   из коммита базы. `result.sandbox` – путь прошлой песочницы.
+5. Проверка «задача закрыта» – общий метод `not_closed()` из `unfinished()`. Причина
+   идет в `error`.
+6. `load_done_card()`: заголовок карточки – из коммита перед ее удалением; карточка
+   владельца в рабочей копии, равная первой версии в ветке, удаляется после доставки,
+   как в обычном прогоне. `check_branch()`: ветка задачи не на `origin`; ветка
+   владельца, если есть, не выбрана и входит в результат.
+7. Скрипт приемки обязателен в этом режиме.
+8. `prepare_isolation(agent)`: без агента нет проверки `claude`, `FOREIGN_AUTH`, токен
+   не обязателен; `check_login()` не вызывается. Токен, если он есть (переменная или
+   `TOKEN_FILE`), идет в `secrets`, и `check_secret()` проверяет коммиты задачи до
+   проверок «после»: прошлый прогон мог не дойти до этой проверки.
+9. `execute()`: проверки «до» на базе песочницы (`judge_before`), «после» на вершине,
+   `deliver()`, `clean_up()` удаляет клоны прошлой песочницы. Это единственное место,
+   где режим удаляет клоны: ветка `except` с `remove_clones()` вокруг проверок «до»
+   работает только у обычного прогона. При ошибке и `check-failed` песочница
+   остается. `save()` пишет копию скрипта и в этом режиме.
+   Строка `usage` в `main()` и docstring файла называют `--accept-only` и режим.
+10. Копия в `template/.claude/scripts/runner.py`.
+11. Тесты в `scripts/tests/test_runner.py`.
+12. `template/WORKFLOW.md`, раздел «Runner»: команда и когда ее запускать.
+13. `/lead` обоих слоев: после `check-failed` из-за скрипта – правка скрипта, второе
+    мнение по правке, прогон `--accept-only`. Лимит записан в текст скилла, без ссылки
+    на карточку: 2 прогона агента, 3 прогона «только приемка», дальше – только с «да»
+    владельца. Шаг 9: копия скрипта лежит в папке прогона рядом с `result.json`, в
+    том числе у прогона «только приемка»; лидер не принимает `check-failed` сам.
+14. `/retro` обоих слоев: прогоны считаются по `mode` (нет поля – `agent`); задача,
+    закрытая после `finished` прогона «только приемка», – не правка лидера.
+
+### Files
+
+Edit:
+
+- `.claude/scripts/runner.py`, `template/.claude/scripts/runner.py` – режим
+- `scripts/tests/test_runner.py` – тесты режима, поле `mode`
+- `template/WORKFLOW.md` – справка
+- `.claude/skills/lead/SKILL.md`, `template/.claude/skills/lead/SKILL.md` – шаги
+- `.claude/skills/retro/SKILL.md`, `template/.claude/skills/retro/SKILL.md` – счет по
+  `mode`
+
+### Constraints
+
+- Обычный прогон и `--base` не меняют поведение.
+- Runner не добавляет коммитов в режиме «только приемка».
+- Маркеры `[new]`/`[keep]` и `.accept.ok` – вне задачи.
+
+### Verification
+
+- `python3 scripts/tests/test_runner.py` – все тесты проходят. Новые тесты:
+  - после `check-failed` и правки скрипта `--accept-only` дает `finished`, агент не
+    запущен, `claude auth status` не вызван; режимы `pr` и `local`;
+  - вершина ветки задачи равна вершине песочницы; копия `accept.sh` в новой папке
+    прогона, скрипт в `TASKS_DIR` удален, клоны прошлой песочницы удалены;
+  - `mode`: `agent` у обычного прогона, `accept-only` у нового;
+  - `--base` вместе с `--accept-only` – код 2 до git;
+  - нет песочницы, задача в песочнице не закрыта, задача уже доставлена – `error`;
+  - скрипт проходит на базе – `error`, песочница остается;
+  - повторный `check-failed` оставляет песочницу, следующий прогон находит ее;
+  - база проверки «до» – база прогона агента, а не новый `main`;
+  - `--base` прогона агента: `base` и цель pull request те же;
+  - `docker` без токена.
+- `diff` двух копий `lead/SKILL.md` – только строка 19; `retro/SKILL.md` – пусто.
+- `diff .claude/scripts/runner.py template/.claude/scripts/runner.py` – пусто.
+- `RUNNER_CHECK` из `.claude/workflow.conf` проходит.
+
+### Changes along the way
