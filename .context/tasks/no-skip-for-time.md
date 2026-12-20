@@ -80,7 +80,7 @@ CI `api-types` уронила pipeline MR 209. Лидер перегенерир
    чтения в `workflow.sh merge-state`. В iTeach лидер дважды просил влить MR 209, а
    лог упавшей задачи `api-types` принес владелец.
 
-Связано: `lead-scope-check` (деление выросшей задачи), `accept-script-markers`
+Связано: `lead-scope-check` (деление выросшей задачи), `lead-accept-rules`
 (раздел «Лимит прогонов»), `runner-check-cache` (время шагов).
 
 Готово, когда в песочнице агент с карточкой «прошлый прогон не уложился в 45 минут»
