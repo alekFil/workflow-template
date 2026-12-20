@@ -1,7 +1,7 @@
 ---
 title: "Правило отчета: «готово» только после проверки"
 status: next
-priority: 1
+priority: 6
 created: 2026-12-20
 milestone: factory-remote
 ---

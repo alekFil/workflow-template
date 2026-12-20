@@ -1,7 +1,7 @@
 ---
 title: "Агент не пропускает шаги ради времени"
 status: next
-priority: 2
+priority: 11
 created: 2026-12-19
 milestone: factory-remote
 ---

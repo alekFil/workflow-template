@@ -1,9 +1,10 @@
 ---
 title: "Пакет задач в /lead: цепочка веток и один MR"
 status: next
-priority: 2
+priority: 5
 created: 2026-12-19
 milestone: factory-remote
+depends: runner-base
 ---
 
 # Пакет задач в /lead: цепочка веток и один MR
@@ -22,15 +23,7 @@ milestone: factory-remote
 
 ## Runner
 
-- Runner принимает базу задачи: интеграционную ветку (как сейчас) или ветку
-  принятой задачи того же пакета. Пример: `runner.py session-tab-copies --base
-  feature/session-tabs`.
-- Проверки «до» и «после» Runner считает от этой базы: скрипт приемки и
-  `RUNNER_CHECK` сравнивают результат с базой, а не с `main`.
-- Результат задачи содержит базу. `result.json` называет базу.
-- Повтор задачи после `check-failed` по делу может начаться от ветки прошлой
-  попытки: агент дорабатывает, а не пишет заново (iteach 2026-12-19: лидер
-  сохранил попытку в `attempt/touch-menu-long-press-1`, но повтор начнется с нуля).
+Базу задачи от ветки другой задачи или от попытки дает `runner-base`.
 
 ## /lead
 

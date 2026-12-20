@@ -1,7 +1,7 @@
 ---
 title: "workflow.sh check: перечни скиллов и совпадение слоев"
 status: next
-priority: 3
+priority: 19
 created: 2026-12-12
 milestone: template-base
 ---

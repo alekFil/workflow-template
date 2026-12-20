@@ -1,7 +1,7 @@
 ---
 title: "Runner: кэш проверок «до» и зависимостей"
 status: next
-priority: 6
+priority: 24
 created: 2026-12-19
 milestone: factory-remote
 ---

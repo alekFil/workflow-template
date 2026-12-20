@@ -1,7 +1,7 @@
 ---
 title: "Сократить организационную работу workflow"
 status: next
-priority: 5
+priority: 23
 created: 2026-12-12
 milestone: factory-remote
 ---

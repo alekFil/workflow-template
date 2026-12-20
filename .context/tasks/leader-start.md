@@ -1,7 +1,7 @@
 ---
 title: "Запуск лидера проекта одной командой"
 status: next
-priority: 2
+priority: 15
 created: 2026-12-18
 milestone: factory-remote
 ---

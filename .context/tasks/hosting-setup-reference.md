@@ -1,7 +1,7 @@
 ---
 title: "SETUP.md: настройка веток на GitHub и GitLab"
 status: next
-priority: 16
+priority: 34
 created: 2026-11-28
 milestone: template-base
 ---

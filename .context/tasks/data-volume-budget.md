@@ -1,7 +1,7 @@
 ---
 title: "Объем данных в карточке и приемке"
 status: next
-priority: 3
+priority: 10
 created: 2026-12-19
 milestone: factory-remote
 ---

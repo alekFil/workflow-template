@@ -1,7 +1,7 @@
 ---
 title: "Лидер начинает каждую задачу с чистого контекста"
 status: next
-priority: 2
+priority: 13
 created: 2026-12-19
 milestone: factory-remote
 ---

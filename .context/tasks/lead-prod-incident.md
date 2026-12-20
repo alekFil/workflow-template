@@ -1,7 +1,7 @@
 ---
 title: "Лидер разбирает инцидент на продакшене по правилам"
 status: next
-priority: 2
+priority: 7
 created: 2026-12-19
 milestone: factory-remote
 ---
