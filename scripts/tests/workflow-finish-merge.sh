@@ -1,0 +1,228 @@
+#!/bin/bash
+# Checks that workflow.sh finish-merge deletes the attempt branches attempt/<slug>-<n>
+# of the merged task, keeps every other branch, and deletes nothing when it refuses.
+# Usage: bash scripts/tests/workflow-finish-merge.sh
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/wt-finish-merge-XXXXXX")
+trap 'rm -rf "$TMP"' EXIT
+
+export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com
+export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+
+fail() {
+    echo "FAIL: $*" >&2
+    exit 1
+}
+
+# setup <name>: a bare origin and a clone with a copy of workflow.sh in .claude/scripts/
+# (workflow.sh runs git two levels above itself). The clone goes to REPO.
+setup() {
+    git init -q --bare -b main "$TMP/$1.git"
+    REPO="$TMP/$1"
+    git clone -q "$TMP/$1.git" "$REPO" 2>/dev/null
+    git -C "$REPO" symbolic-ref HEAD refs/heads/main
+    mkdir -p "$REPO/.claude/scripts"
+    cp "$ROOT/.claude/scripts/workflow.sh" "$REPO/.claude/scripts/workflow.sh"
+    echo ".claude/" > "$REPO/.gitignore"
+    git -C "$REPO" add .gitignore
+    git -C "$REPO" commit -q -m "init" -m "Closes-Task: older"
+    git -C "$REPO" push -q -u origin main
+}
+
+# commit <message...>: a commit that changes a file, each argument a paragraph.
+commit() {
+    local args=() m
+    for m in "$@"; do args+=(-m "$m"); done
+    date +%s%N >> "$REPO/file.txt"
+    git -C "$REPO" add file.txt
+    git -C "$REPO" commit -q "${args[@]}"
+}
+
+# attempts <name...>: local branches from the current commit.
+attempts() {
+    local b
+    for b in "$@"; do git -C "$REPO" branch "$b"; done
+}
+
+# task <branch> <trailer slug or "">: a task branch from main with two commits,
+# pushed with upstream; the last commit is the commit of /close.
+task() {
+    git -C "$REPO" checkout -q -b "$1" main
+    commit "feat: work"
+    if [ -n "$2" ]; then
+        commit "chore: close task $2" "Closes-Task: $2
+Milestone: mvp" "Co-Authored-By: Someone <someone@example.com>"
+    else
+        commit "docs: no card"
+    fi
+    commit "test: after the close"
+    git -C "$REPO" push -q -u origin "$1" 2>/dev/null
+}
+
+# merge_ff <branch>: the hosting merges the branch with a fast-forward.
+merge_ff() {
+    git -C "$REPO" push -q origin "$1:main" 2>/dev/null
+}
+
+# merge_rebase <branch>: the hosting rebases the branch onto main, new hashes.
+merge_rebase() {
+    local work="$TMP/rebase-$RANDOM"
+    git clone -q "$(git -C "$REPO" remote get-url origin)" "$work" 2>/dev/null
+    git -C "$work" checkout -q -b tmp "origin/$1"
+    git -C "$work" rebase -q --force-rebase origin/main
+    git -C "$work" push -q origin tmp:main 2>/dev/null
+    rm -rf "$work"
+}
+
+finish() {
+    OUT=$(bash "$REPO/.claude/scripts/workflow.sh" finish-merge "$1" main 2>&1) && CODE=0 || CODE=$?
+}
+
+has() { git -C "$REPO" show-ref --verify --quiet "refs/heads/$1"; }
+
+expect_branches() {
+    local b
+    for b in "$@"; do has "$b" || fail "$CASE: branch $b is gone"; done
+}
+
+expect_gone() {
+    local b
+    for b in "$@"; do ! has "$b" || fail "$CASE: branch $b stays"; done
+}
+
+expect_out() {
+    [ "$OUT" = "$1" ] || fail "$CASE: output
+--- expected
+$1
+--- actual
+$OUT"
+}
+
+# 1. A branch name of another project, the slug from the trailer; fast-forward merge.
+CASE="trailer"
+setup trailer
+git -C "$REPO" checkout -q main
+attempts attempt/foo-1 attempt/foo-12 attempt/foo-bar-1 attempt/foo-x attempt/older-1 \
+    attempt/123-crash-1
+task fix/123-crash foo
+git -C "$REPO" checkout -q main
+merge_ff fix/123-crash
+git -C "$REPO" checkout -q fix/123-crash
+finish fix/123-crash
+[ "$CODE" = 0 ] || fail "$CASE: exit $CODE: $OUT"
+expect_out "main updated to $(git -C "$REPO" rev-parse --short main), local branch fix/123-crash deleted.
+Attempt branches deleted: attempt/foo-1, attempt/foo-12."
+expect_gone fix/123-crash attempt/foo-1 attempt/foo-12
+expect_branches attempt/foo-bar-1 attempt/foo-x attempt/older-1 attempt/123-crash-1
+
+# 2. No trailer: the slug from the branch name; rebase merge; another branch is checked
+# out; no attempts of other names are touched.
+CASE="name"
+setup name
+attempts attempt/baz-1 attempt/baz-2 attempt/bazz-1
+task feature/baz ""
+merge_rebase feature/baz
+git -C "$REPO" checkout -q attempt/bazz-1
+finish feature/baz
+[ "$CODE" = 0 ] || fail "$CASE: exit $CODE: $OUT"
+expect_out "main updated to $(git -C "$REPO" rev-parse --short main), local branch feature/baz deleted.
+Attempt branches deleted: attempt/baz-1, attempt/baz-2."
+expect_gone feature/baz attempt/baz-1 attempt/baz-2
+expect_branches attempt/bazz-1
+
+# 3. The local target already holds the branch (pulled before finish-merge): the slug
+# from the trailer of the branch by the earlier value of main in the reflog.
+CASE="pulled"
+setup pulled
+attempts attempt/qux-1 attempt/older-1
+task fix/7-qux qux
+merge_ff fix/7-qux
+git -C "$REPO" checkout -q main
+git -C "$REPO" pull -q --ff-only
+finish fix/7-qux
+[ "$CODE" = 0 ] || fail "$CASE: exit $CODE: $OUT"
+expect_out "main updated to $(git -C "$REPO" rev-parse --short main), local branch fix/7-qux deleted.
+Attempt branches deleted: attempt/qux-1."
+expect_branches attempt/older-1
+
+# 3a. A branch without a card, pulled before: the trailer of an older task in main is
+# not taken, the slug comes from the branch name.
+CASE="pulled-cardless"
+setup cardless
+attempts attempt/older-1 attempt/cards-1
+task feature/cards ""
+merge_ff feature/cards
+git -C "$REPO" checkout -q main
+git -C "$REPO" pull -q --ff-only
+finish feature/cards
+[ "$CODE" = 0 ] || fail "$CASE: exit $CODE: $OUT"
+expect_out "main updated to $(git -C "$REPO" rev-parse --short main), local branch feature/cards deleted.
+Attempt branches deleted: attempt/cards-1."
+expect_branches attempt/older-1
+
+# 3b. Pulled before and no reflog of the target: no trailer is guessed from the history
+# of main; the slug from the name matches nothing, every attempt stays.
+CASE="no-reflog"
+setup noreflog
+attempts attempt/older-1 attempt/nr-1
+task fix/9-crash nr
+merge_ff fix/9-crash
+git -C "$REPO" checkout -q main
+git -C "$REPO" pull -q --ff-only
+git -C "$REPO" reflog expire --expire=all --all
+finish fix/9-crash
+[ "$CODE" = 0 ] || fail "$CASE: exit $CODE: $OUT"
+expect_out "main updated to $(git -C "$REPO" rev-parse --short main), local branch fix/9-crash deleted."
+expect_branches attempt/older-1 attempt/nr-1
+
+# 4. An attempt checked out in a worktree stays, the rest goes, exit 0.
+CASE="worktree"
+setup worktree
+attempts attempt/wt-1 attempt/wt-2
+git -C "$REPO" worktree add -q "$TMP/worktree-wt" attempt/wt-1
+task feature/wt wt
+merge_ff feature/wt
+finish feature/wt
+[ "$CODE" = 0 ] || fail "$CASE: exit $CODE: $OUT"
+expect_out "main updated to $(git -C "$REPO" rev-parse --short main), local branch feature/wt deleted.
+Attempt branches deleted: attempt/wt-2.
+Attempt branches kept: attempt/wt-1."
+expect_branches attempt/wt-1
+
+# 5. No attempts: the output is one line, as before.
+CASE="none"
+setup none
+attempts attempt/other-1
+task feature/plain plain
+merge_ff feature/plain
+finish feature/plain
+[ "$CODE" = 0 ] || fail "$CASE: exit $CODE: $OUT"
+expect_out "main updated to $(git -C "$REPO" rev-parse --short main), local branch feature/plain deleted."
+expect_branches attempt/other-1
+
+# 6. Not merged: the refusal deletes nothing.
+CASE="open"
+setup open
+attempts attempt/op-1
+task feature/op op
+finish feature/op
+[ "$CODE" = 1 ] || fail "$CASE: exit $CODE: $OUT"
+expect_out "feature/op is OPEN, not MERGED – nothing is changed."
+expect_branches feature/op attempt/op-1
+
+# 7. Merged, but uncommitted changes on the branch: the refusal deletes nothing.
+CASE="dirty"
+setup dirty
+attempts attempt/dt-1
+task feature/dt dt
+merge_ff feature/dt
+echo change >> "$REPO/file.txt"
+finish feature/dt
+[ "$CODE" = 1 ] || fail "$CASE: exit $CODE: $OUT"
+expect_out "feature/dt is merged, but it has uncommitted changes – nothing is changed."
+expect_branches feature/dt attempt/dt-1
+
+echo "workflow-finish-merge: OK"
