@@ -41,6 +41,12 @@ Tell the owner the chosen path in one sentence. The owner can change it.
    date. Never quote the messages of the owner. Name what must change, what must
    stay, and what is out of scope. Leave the card uncommitted on the integration
    branch: the runner takes it as the first commit of the task branch.
+   - A task that changes a public contract (an API, a file format, a schema) lists
+     the old calls under what must stay: the agent keeps them working from the
+     first attempt.
+   - A threshold of the acceptance (time, size, count) comes from the owner. When
+     the request names none, propose a number in step 1 and write the answer into
+     the card. Never set a threshold yourself.
 3. **Acceptance script.** Write `<TASKS_DIR>/<slug>.accept.sh` by the rules below.
    Run it on the current code: it must fail, and fail on the points the task is for.
 4. **Second opinion.** Start one fresh agent with the `Agent` tool:
@@ -107,15 +113,19 @@ Tell the owner the chosen path in one sentence. The owner can change it.
       the owner agrees.
 
 If the run fails, name the status, the `reason` and the options. The log and the
-sandbox are in `~/.cache/workflow-runner/`. A repeated run of the agent also needs the
-owner's «yes».
+sandbox are in `~/.cache/workflow-runner/`. A repeated run of the agent goes by «Run
+limits» below.
 
 ### After `check-failed`
 
 Read the diff and the log of the failed check first: the script may be wrong, not the
-code. The sandbox of the run stays and holds the finished branch.
+code. The sandbox of the run stays and holds the finished branch. Before you call the
+failure real, see what the check saw: the element it counted, the response it got.
 
-- The code is wrong: report it. A new run of the agent needs the owner's «yes».
+- The code is wrong: report it. A new run of the agent goes by «Run limits».
+- The failed check shows a change of behaviour (a kept call returns an error, a
+  public contract changed): the owner decides whether the change stays. Never adapt
+  the script to it.
 - The script is wrong: fix only the clear mistake of the script, never the kept
   checks or the calls of the script to fit the result. Start a second opinion on the
   fix as in step 4: the card, the old and the new script, the log of the failed
@@ -136,10 +146,19 @@ only a `finished` run makes the task done. Name each fix of the script in the re
 a fix that adds a wait or a pause, or shrinks the data, also names the possible
 defect of the product.
 
-Limit of `--accept-only` runs per task: 3 without a new «yes» of the owner, each after
-the second opinion on its fix. The fourth needs the owner's «yes». At the limit, set
-`waits:` on the card, say why the attempts failed, and propose: rewrite the card,
-split the task, or drop it.
+### Run limits
+
+Limits count per task:
+
+- runs of the agent: 2 without a new «yes» of the owner – the first and one repeat
+  for a real defect of the code, the card names what was wrong; the third needs the
+  owner's «yes»;
+- `--accept-only` runs: 3 without a new «yes», each after the second opinion on its
+  fix; the fourth needs the owner's «yes».
+
+A run lost by your own mistake (started before the second opinion) does not count;
+the report names it on a separate line. At the limit, set `waits:` on the card, say
+why the attempts failed, and propose: rewrite the card, split the task, or drop it.
 
 ## Acceptance rules
 
@@ -151,6 +170,15 @@ split the task, or drop it.
   after) or `[keep]` (must stay: passes before and after), a space and the text.
   Example: `FAIL [new] the field fits one line`. Before the run the runner stops with
   `accept-broken` when a `[keep]` line fails or no `[new]` line fails.
+- A task that changes a public contract keeps its old calls: `[keep]` lines call
+  them as an old client would.
+- Calibrate each `[new]` check where similar behaviour exists: on the base (a menu
+  opened by the mouse counts one menu) and on the last attempt of the agent, if
+  there is one (the sandbox of a failed run). A check that passes only on the base
+  may break only on a correct solution.
+- No dates next to the day of the run: a fixed date in the past or a faked clock.
+- Wait for a state by polling with a time limit, never by a fixed pause.
+- Remove temporary files by an explicit path, never by a path built from variables.
 - The agent does not see the script: the card holds neither its text nor its path.
 - The script decides "passed or not". Never call a failed task done.
 - A kept check changes or goes away only when an ADR cancels the behaviour. A failing
