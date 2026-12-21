@@ -35,6 +35,13 @@ milestone: template-base
    workflow идет в `.claude/rules/project-workflow.md`, свои правила продукта –
    в `.claude/rules/`. Связано: `update-local-changes`. → install-takeover-gaps
 
+4. Установщик добавляет `.context/status.md` в `.gitignore`, но файл старого
+   workflow остается в git. Нужно: `--take-over` убирает его из индекса
+   (`git rm --cached`). → install-takeover-gaps
+5. Сценарий 3 не говорит, что делать с `.context/history/done.md` старого
+   workflow. `workflow.sh done` не видит задачи, закрытые до установки: у них нет
+   `Closes-Task:`. Нужно: правило в `INSTALL.md`. → install-takeover-gaps
+
 Готово, когда установка с `--take-over` в копию проекта с сайтом в `docs/` на ветке
 задачи спрашивает место ADR, создает ветку обновления от ветки интеграции, а агент
 предлагает замены по таблице вместо вопроса «что свое».
