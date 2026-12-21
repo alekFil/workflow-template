@@ -20,3 +20,12 @@ milestone: template-base
 
 Готово, когда установка в репозиторий с `origin` на нейтральном домене задает
 вопрос о хостинге и записывает `HOSTING`.
+
+## Находки
+
+1. 2026-12-21, mcp-gateway: агент решил, что `/close` при `MERGE_MODE=pr` работает
+   только через `gh`, и предложил заменить `/close` шаблона своим. `/close` шаблона
+   открывает merge request через push options, если `workflow.sh hosting` отвечает
+   `gitlab`. Нужно: вопрос `WT_MERGE_MODE` в `INSTALL.md` говорит, что `pr`
+   работает с GitHub и GitLab, а для своего домена задает `HOSTING`.
+   → install-hosting-self-hosted
