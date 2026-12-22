@@ -78,8 +78,12 @@ The `contribution` profile always uses `trunk` and `pr`.
 `WT_DECISIONS_DIR` and `WT_PRODUCT_FILE` set `DECISIONS_DIR` and `PRODUCT_FILE` of
 `.claude/workflow.conf`; the ADR index and the product file of the template go to
 these paths. An absolute path, a path with `..` and a path outside the project stop
-the installer. `own-oss` takes only `WT_PRODUCT_FILE`: its ADRs live in `code/`.
-`contribution` has neither.
+the installer. So do `.git`, `.claude/`, `CLAUDE.md`, `WORKFLOW.md` and the workflow
+places of `.context/`: `tasks`, `notes`, `history`, `discussions`, `blueprint.md`,
+`status.md`. Other paths in `.context/` are allowed, for example
+`.context/decisions` and `.context/product.md`; with hidden workflow files they are
+hidden from git too. `own-oss` takes only `WT_PRODUCT_FILE`: its ADRs live in
+`code/`. `contribution` has neither.
 
 A project with a documentation site generator (`mkdocs.yml`, `zensical.toml`,
 `docusaurus.config.*`, `book.toml`, `docs/conf.py`, `.vitepress/`, `hugo.toml` and
@@ -168,8 +172,9 @@ curl -fsSL https://raw.githubusercontent.com/alekFil/workflow-template/main/scri
 ```
 
 - Every template file the project already has is replaced by the template version.
-- The paths of the arguments are deleted. A path outside the project, a missing path
-  or a path that holds `.claude/workflow.conf` stops the installer before any change.
+- The paths of the arguments are deleted. A path outside the project, a missing path,
+  a path that holds `.claude/workflow.conf`, or a path that holds the place of ADRs
+  or the product file or lies inside it stops the installer before any change.
 - Files that are neither template files nor arguments stay as project files.
 - `CLAUDE.md`, the files in `.context/`, the ADR folder and the product file stay;
   missing ones are added.
@@ -196,6 +201,10 @@ curl -fsSL https://raw.githubusercontent.com/alekFil/workflow-template/main/scri
 ```
 
 The script removes the assistant files and cleans up related entries from `.gitignore` and `.git/info/exclude`. No commit is created – stage and commit the changes manually.
+
+ADRs and the product file stay at the places of `.claude/workflow.conf`. If they lie
+in `.context/`, the script removes the rest of `.context/` around them. A second run
+without `.claude/workflow.conf` keeps a `.context/` that has no workflow places.
 
 With the install manifest the script removes from `.claude/` only the files the
 template installed, the manifest and `workflow.conf`. Your own files in `.claude/` stay,

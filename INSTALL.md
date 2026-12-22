@@ -45,6 +45,13 @@ stops. A `docs/` folder without a generator is not a site: do not ask.
 `contribution` has no ADRs and no product file; `own-oss` keeps ADRs in `code/` and
 takes only `WT_PRODUCT_FILE`.
 
+`.context/` may hold both: `.context/decisions` and `.context/product.md`. The
+installer refuses `.git`, `.claude/`, `CLAUDE.md`, `WORKFLOW.md` and the workflow
+places of `.context/`: `tasks`, `notes`, `history`, `discussions`, `blueprint.md`,
+`status.md`. With `WT_HIDE_FILES=y` a place in `.context/` is hidden from git too.
+In scenario 3 an old path to delete must not hold the place of ADRs or the product
+file or lie inside it: the installer stops.
+
 Scenario 3 keeps the values of `.claude/workflow.conf`; ask only for the keys it
 lacks. Find the old files in the table of section 5 and propose their replacements
 to the user; ask only about old files that the table does not name.
