@@ -1,6 +1,6 @@
 ---
 title: "Runner доставляет готовую попытку"
-status: next
+status: in-progress
 priority: 5
 created: 2026-12-20
 milestone: factory-remote
@@ -69,3 +69,87 @@ milestone: factory-remote
 
 - Доставка `attempt.diff`, если коммит попытки не сохранился.
 - Очистка веток попыток: карточка `attempt-branches-cleanup` уже закрыта.
+
+## Plan
+
+### Context
+
+`runner.py` умеет `--accept-only` для закрытой ветки песочницы и `--base attempt/...`
+для повтора агента. Готовую незакрытую попытку runner доставить не умеет. Новый путь:
+`--accept-only --base attempt/<slug>-<n>` – без агента, проверки «до» на базе
+исходного прогона, коммит закрытия через хуки владельца, проверки «после», доставка.
+Depends on: –
+
+### What to implement
+
+1. `main`: пара `--accept-only` и `--base` проходит, только если база –
+   `attempt/<slug>-<n>` этой задачи (`n` – число от 1). Иначе код 2, как сейчас.
+2. `save_attempt`: объект `attempt` в `result.json` получает поле `commit` – вершину
+   ветки попытки, `null` без ветки.
+3. `Runner`: поле `attempt_name` для режима доставки попытки. `load_settings`
+   вызывает `load_attempt` вместо `load_sandbox`. `load_attempt` ищет в
+   `result.json` задачи самый новый прогон, у которого `attempt.branch` равно имени
+   попытки. Прогон `finished` новее него – отказ «has delivered». Отказы со статусом
+   `error`: нет такого прогона; нет `attempt.commit` (старый runner); ветки попытки
+   нет или она указывает на другой коммит; нет `base_commit` или он не предок попытки.
+   База и `base` берутся из этого прогона, `pr_target` – как в `load_sandbox`
+   (общий метод).
+4. `load_attempt_card` (после настроек: fetch-и зовут `self.timeout`): карточка в
+   попытке (заголовок, `milestone`); `self.tip` – вершина попытки до `check_branch`;
+   копия карточки владельца для `clean_up`. Источник проверок – голый репозиторий во
+   временной папке без `alternates`: fetch ветки попытки из репозитория владельца,
+   как `prepare_sandbox` делает `origin.git`. Вершина после fetch сверяется с
+   записанным коммитом. Карточки в попытке нет – отказ `error`: такую ветку берет
+   `--accept-only` без `--base`.
+5. Общий метод коммита через хуки владельца из `commit_attempt`: клон, шаги без хуков,
+   коммит с хуками владельца, в контейнере при docker. `commit_attempt` и новый
+   `close_attempt` используют его. Идентичность git владельца – отдельный метод, его
+   зовут `prepare_sandbox` и режим попытки.
+6. `close_attempt`: `git rm` карточки поверх попытки, сообщение
+   `chore: close task <slug>`, абзац трейлеров `Closes-Task: <slug>` и
+   `Milestone: <значение>`, если поле есть. Отказ хука – `error`, ветка задачи не
+   создается. Коммит закрытия становится `self.tip`, ref `INSPECTED` репозитория
+   `inspection()` указывает на него (его берет `deliver`), fetch кладет его в
+   источник проверок.
+7. `execute`: режим попытки – проверки «до» на базе прогона, коммит закрытия,
+   `check_secret`, проверки «после» на коммите закрытия, `deliver`. Ветка попытки не
+   меняется. После доставки runner удаляет песочницу прогона попытки, как обычный
+   `--accept-only` удаляет свою. `mode` в результате – `accept-only`, новое поле `from_attempt` – имя
+   попытки.
+8. Docstring `runner.py`, копия в `template/`.
+9. Тесты в `scripts/tests/test_runner.py`.
+10. Текст: `template/WORKFLOW.md` (разделы «Acceptance only» и «Attempt»), `/lead`
+    обоих слоев: три пути после попытки, лимит `--accept-only`.
+
+### Files
+
+Edit:
+- `.claude/scripts/runner.py` – режим доставки попытки
+- `template/.claude/scripts/runner.py` – копия
+- `scripts/tests/test_runner.py` – тесты, `assert_attempt` с полем `commit`
+- `template/WORKFLOW.md` – разделы о попытке и `--accept-only`
+- `.claude/skills/lead/SKILL.md`, `template/.claude/skills/lead/SKILL.md` – выбор пути
+
+### Constraints
+
+- Хуки владельца не обходятся; настройки, хуки и атрибуты попытки не работают при
+  `checkout` и `rm`.
+- Ветка попытки не меняется ни при каком исходе.
+- `--accept-only` без `--base` и `--base` без `--accept-only` работают как раньше.
+
+### Verification
+
+- `python3 scripts/tests/test_runner.py` проходит.
+- `cmp .claude/scripts/runner.py template/.claude/scripts/runner.py`.
+- `RUNNER_CHECK` из `.claude/workflow.conf` проходит.
+
+### Changes along the way
+- /check-plan: источник проверок – репозиторий без `alternates`, иначе `git` в
+  контейнере проверки не видит объекты владельца.
+- /check-plan: попытка без карточки – отказ, а не доставка без `Closes-Task:`.
+- /check-plan: после доставки песочница прогона попытки удаляется.
+- /check-plan, отклонено: цепочка попыток. Прогон с `--base attempt/...-1` сам проверил
+  на вершине `-1`, что строка `[new]` падает, иначе попытки `-2` нет. Карточка прямо
+  требует базу прогона, который сохранил попытку.
+
+## ADR candidates
