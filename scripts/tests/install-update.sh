@@ -244,7 +244,7 @@ run_in_repo ok env WT_SOURCE="$NEW" bash .claude/scripts/workflow.sh update --ye
 
 # --- uninstall.sh with the manifest, answer from stdin ---
 new_repo uninstall
-# Hide commits: yes – the installer writes .claude/settings.json.
+# Hide commits: yes – .claude/settings.json of the installer holds attribution too.
 install_from "$ROOT" project demo "" one n y y trunk local y
 grep -q '^installer [0-9a-f]* .claude/settings.json$' "$REPO_DIR/.claude/workflow-template/manifest" \
     || fail "the manifest misses the installer file"
@@ -272,6 +272,8 @@ run_in_repo ok env WT_SOURCE="$ROOT" WT_DECISIONS_DIR=.context/decisions \
     WT_PRODUCT_FILE=.context/product.md bash "$INSTALLER" --yes </dev/null
 echo "own ADR" > "$REPO_DIR/.context/decisions/2026-01-01-own.md"
 echo "task" > "$REPO_DIR/.context/tasks/one.md"
+grep -q '^installer [0-9a-f]* .claude/settings.json$' "$REPO_DIR/.claude/workflow-template/manifest" \
+    || fail "the manifest misses the installer settings.json"
 answers y
 run_in_repo ok bash "$UNINSTALLER" < "$TMP/answers.txt"
 [ -f "$REPO_DIR/.context/decisions/README.md" ] || fail "the ADR index is removed"
@@ -281,6 +283,8 @@ expect_missing .context/tasks
 expect_missing .context/blueprint.md
 expect_missing CLAUDE.md
 expect_missing .claude/workflow.conf
+# Without hiding the commits the installer writes .claude/settings.json too.
+expect_missing .claude/settings.json
 expect_log ".context/ except the project documents"
 # A second run without workflow.conf keeps them too.
 answers y
