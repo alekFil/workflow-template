@@ -2798,6 +2798,24 @@ class RunnerTest(unittest.TestCase):
                 self.assertEqual(out, "")
                 self.assertIn("--accept-only", err)
 
+    def test_deliver_the_attempt_kept_from_acceptance(self):
+        """Kept from the acceptance of runner-deliver-attempt: --no-pr, a script
+        that proves nothing on the base of the attempt run."""
+        _, name = self.make_attempt()
+        self.write_accept(
+            'if grep -q demo README.md; then echo "OK [new] readme"\n'
+            'else echo "FAIL [new] readme"; s=1; fi\nexit ${s:-0}\n'
+        )
+        self.deliver_attempt(name, "accept-broken")
+        self.assertEqual(self.git("branch", "--list", BRANCH), "")
+        self.write_accept("grep -q hell greeting.txt\n")
+        result = self.accept_only_args(("--accept-only", "--base", name, "--no-pr"),
+                                       "finished", None)
+        self.assertIsNone(result["pull_request"])
+        self.assertFalse((self.state / "gh").exists(), "gh was called")
+        pushed = self.git("ls-remote", "origin", f"refs/heads/{BRANCH}").split("\t")[0]
+        self.assertEqual(pushed, self.git("rev-parse", BRANCH))
+
     def test_deliver_a_closed_attempt_is_refused(self):
         """The attempt of a closed task has no card: plain --accept-only takes it."""
         self.make_repo()
