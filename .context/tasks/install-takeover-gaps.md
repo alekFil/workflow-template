@@ -1,6 +1,6 @@
 ---
 title: "Установка поверх старого workflow: docs/, ветка обновления, свои файлы"
-status: next
+status: in-progress
 priority: 4
 created: 2026-12-21
 milestone: template-base
@@ -110,3 +110,135 @@ milestone: template-base
 Готово, когда установка с `--take-over` в копию проекта с сайтом в `docs/` на ветке
 задачи спрашивает место ADR, создает ветку обновления от ветки интеграции, а агент
 предлагает замены по таблице вместо вопроса «что свое».
+
+## Plan
+
+### Context
+
+`scripts/install.sh` ставит шаблон (сценарии 1 и 2), обновляет его по манифесту и
+переводит старый workflow (`--take-over`). Установка в mcp-gateway показала 5
+пробелов (`## Находки`). План закрывает их в установщике, тестах и документах
+установки.
+Depends on: –
+
+### What to implement
+
+1. Место ADR и продукта. Функция `settle_docs_paths` в `install.sh` задает
+   `DECISIONS_DIR` и `PRODUCT_FILE`:
+   - `contribution` – `none` для обоих, переменные не действуют;
+   - `own-oss` – `DECISIONS_DIR=code/docs/decisions`, действует только
+     `WT_PRODUCT_FILE`;
+   - `--take-over` – значение `workflow.conf` проекта остается; переменная задает
+     только отсутствующий ключ;
+   - иначе переменная `WT_DECISIONS_DIR` / `WT_PRODUCT_FILE`;
+   - если значения нет и найден генератор сайта: с `--yes` ошибка до любого
+     изменения, ошибка называет `WT_DECISIONS_DIR` и `WT_PRODUCT_FILE`; без `--yes`
+     вопрос с умолчанием `docs/decisions` и `docs/product.md`;
+   - иначе умолчание `docs/decisions`, `docs/product.md`.
+2. Проверка пути `check_rel_path <переменная> <путь>`: ошибка для пустого,
+   абсолютного пути, компонента `..`, `.` или пустого компонента, `.git` первым
+   компонентом, символов вне `A-Za-z0-9._/-`, пути вне проекта через символическую
+   ссылку (ближайший существующий предок по `pwd -P`). `PRODUCT_FILE` внутри
+   `DECISIONS_DIR` – ошибка. `CLAUDE.md`, `WORKFLOW.md`, пути внутри `.claude/` и
+   `.context/` – ошибка. Ошибка называет переменную. Значение `workflow.conf`
+   проекта проходит ту же проверку; `none` в нем значит «файл не копируется».
+3. Поиск генератора сайта `find_docs_site`: `mkdocs.yml`, `mkdocs.yaml`,
+   `zensical.toml`, `docusaurus.config.{js,ts,mjs,cjs}`, `book.toml`,
+   `docs/conf.py`, `docs/source/conf.py`, `.vitepress/`, `docs/.vitepress/`,
+   `hugo.{toml,yaml,json}`, `_config.yml`, `docs/_config.yml`,
+   `antora-playbook.yml`, `.readthedocs.{yaml,yml}`. Результат – имя найденного
+   файла, оно идет в вопрос и в ошибку.
+4. `prepare_template` переносит `docs/decisions/` и `docs/product.md` шаблона в
+   отдельное дерево `$DOCS_SRC` по путям `DECISIONS_DIR` и `PRODUCT_FILE` и пишет оба
+   ключа в `workflow.conf` шаблона. `copy_missing` принимает корень дерева; новая
+   установка и `--take-over` копируют недостающие файлы из `$DOCS_SRC`. Путь
+   отмены `--take-over` (`UNDO_PATHS`) включает оба пути целиком. Обновление
+   берет оба ключа из `workflow.conf` проекта, без ключа – умолчание.
+5. Ветка обновления от ветки интеграции. Функция `goto_base` после `plan_git`:
+   - ветка интеграции: `main`; `dev` при `BRANCH_MODEL=dev`, если ветка `dev` есть
+     локально или в `origin`;
+   - при `MERGE_MODE=pr` и `origin`: `git fetch origin`, основа
+     `origin/<ветка>`; сбой `fetch` – предупреждение и локальная ветка;
+   - при `local`: локальная ветка, без нее – `origin/<ветка>`;
+   - ветки интеграции нет ни локально, ни в `origin` (проект на `master`) –
+     основа текущая ветка, отчет предупреждает;
+   - `goto_base` запоминает исходную ветку (или SHA при detached HEAD) до
+     перехода; `start_changes` ее не перезаписывает; отчет и команда отмены в
+     `cleanup` берут ее;
+   - текущая ветка равна ветке обновления – основа текущая ветка (повторный
+     запуск на ветке обновления);
+   - если основа отличается от `HEAD`, установщик переходит на нее (`checkout
+     --detach`); ветку обновления создает `start_changes` от основы;
+   - ошибка или «Nothing to update» после перехода возвращают исходную ветку
+     (`cleanup`).
+   В `update_workflow` манифест и остальные ответы читаются после перехода. В
+   `take_over` после перехода идут `resolve_old_paths`, `CODE_REPO` и
+   остальные ключи, `settle_docs_paths`. Ключи `PROFILE`, `BRANCH_MODEL`,
+   `MERGE_MODE` выбирают основу и читаются до перехода, на текущей ветке:
+   исключение из правила «файлы старого workflow – в состоянии ветки
+   интеграции». После перехода установщик снова проверяет манифест (обновление)
+   или старый workflow (`--take-over`) на основе. Если их нет – ошибка с именем
+   основы и возврат на исходную ветку.
+6. Отчет `commit_report` называет основу: `Committed on <ветка> (from <основа>)`, и
+   исходную ветку, если она другая: `<ветка> is not changed`.
+7. `--take-over` при `COMMIT=true` убирает `.context/status.md` из индекса
+   (`git rm --cached`), если файл там есть; файл остается на диске; отчет называет
+   его.
+8. Вопрос о месте ADR и продукта в интерактивной новой установке
+   (`ask_answers`) – только при найденном генераторе и без переменных.
+9. Тесты: `scripts/tests/install-agent.sh` и `scripts/tests/install-update.sh`.
+10. Документы: `INSTALL.md`, `SETUP.md`, `template/WORKFLOW.md` (раздел
+    обновления), `.context/blueprint.md`, комментарии `DECISIONS_DIR` и
+    `PRODUCT_FILE` в `template/.claude/workflow.conf`, сообщение о `docs/` в
+    `scripts/uninstall.sh`.
+
+### Files
+
+Edit:
+
+- `scripts/install.sh` – пункты 1–8
+- `scripts/tests/install-agent.sh` – пути ADR и продукта (сценарий 2 с `--yes`),
+  ошибочные пути, генератор сайта с `--yes` и с вопросом без `--yes`,
+  `--take-over` с ветки задачи, `status.md`, возврат ветки при ошибке
+- `scripts/tests/install-update.sh` – обновление с ветки задачи, основа
+  `origin/main` при `pr`, основа `dev`, ветка обновления занята при запуске с
+  ветки задачи
+- `.context/blueprint.md` – описание установщика
+- `template/.claude/workflow.conf` – комментарии `DECISIONS_DIR`, `PRODUCT_FILE`
+- `scripts/uninstall.sh` – сообщение о документах проекта
+- `INSTALL.md` – сценарий 3: генератор сайта, переменные, чистая работа до
+  установки, таблица `v1` → шаблон, `.context/history/done.md`
+- `SETUP.md` – таблица переменных, ветка обновления от ветки интеграции, генератор
+  сайта
+- `template/WORKFLOW.md` – ветка обновления от ветки интеграции
+
+### Constraints
+
+- Ни одна ошибка переменной или пути не меняет проект: проверка идет до
+  `start_changes`, переход на основу откатывает `cleanup`.
+- Ветка задачи не меняется: ни `reset`, ни `commit` на ней.
+- Скрытый workflow и devmeta-профили: без ветки обновления и без перехода, как
+  сейчас.
+- `template/` сохраняет плейсхолдеры.
+- Существующие тесты не ослабляются.
+
+### Verification
+
+- `bash scripts/tests/install-docs.sh`, `install-agent.sh`, `install-update.sh`,
+  `workflow-done.sh`, `workflow-finish-merge.sh`, `python3 scripts/tests/test_runner.py`
+  проходят.
+- Новый случай: копия проекта с `zensical.toml` на ветке задачи, `--take-over --yes`
+  без переменных – ошибка с `WT_DECISIONS_DIR`, проект не изменился; с
+  `WT_DECISIONS_DIR=adr WT_PRODUCT_FILE=PRODUCT.md` – ветка обновления от `main`,
+  коммит задачи не в ней, `workflow.conf` содержит оба пути.
+- После `--take-over` `git ls-files .context/status.md` пуст, файл на диске.
+- Сценарий 2 с `WT_DECISIONS_DIR=adr WT_PRODUCT_FILE=PRODUCT.md`: файлы по этим
+  путям, `docs/` не создана.
+- `bash -n scripts/install.sh`.
+
+### Changes along the way
+
+- `/check-plan`: 12 замечаний приняты; ветка `master` без `main` – основа текущая
+  ветка с предупреждением, а не ошибка: обновление таких проектов работает, как
+  раньше.
+
