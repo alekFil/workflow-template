@@ -18,7 +18,10 @@ milestone: factory-remote
 3. Уровень 3, запрет опасных действий (`PreToolUse`): `git push` вне `MERGE_MODE=pr`,
    `git commit` на `main` и `dev`, `git commit --amend`, `git rebase -i`,
    `git reset --hard`.
-4. Перенести хуки в `template/.claude/settings.json`.
+4. Перенести хуки в настройки шаблона. Файла `template/.claude/settings.json` нет:
+   установка копирует `.claude/` шаблона целиком и перезапишет файл проекта. Хуки
+   шаблона добавляет `install.sh` слиянием, как хук `session-handoff.py`
+   (`lead-handoff-hook`).
 5. Git hooks как дополнение для людей без агента: `pre-commit` с проверкой тире и ё.
    Дословная цитата владельца с буквой «ё» не должна блокировать коммит. В iTeach
    (2026-12-19) `pre-commit` отклонил карточку с такой цитатой, обход через
