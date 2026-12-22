@@ -65,6 +65,14 @@ expect_file() { [ "$(cat "$REPO_DIR/$1" 2>/dev/null)" = "$2" ] || fail "$1: unex
 expect_missing() { [ ! -e "$REPO_DIR/$1" ] || fail "$1 should not exist"; }
 expect_same() { cmp -s "$REPO_DIR/$1" "$2" || fail "$1 differs from $2"; }
 expect_conf() { grep -qx "$1" "$REPO_DIR/.claude/workflow.conf" || fail "workflow.conf misses $1"; }
+# expect_settings <message> <python>: python asserts about "data" – .claude/settings.json
+# of the project – and "root" – the same file of this repository.
+expect_settings() {
+    python3 -c 'import json, sys
+data, root = (json.load(open(path)) for path in sys.argv[2:4])
+exec(sys.argv[1])' "$2" "$REPO_DIR/.claude/settings.json" "$ROOT/.claude/settings.json" \
+        || fail "settings.json: $1"
+}
 git_in() { git -C "$REPO_DIR" "$@"; }
 head_branch() { git_in branch --show-current; }
 # A listing of the directory, to prove that a refused run changed nothing.
@@ -101,6 +109,17 @@ expect_conf MERGE_MODE=local
 grep -q '^# defaults ' "$REPO_DIR/CLAUDE.md" || fail "the name is not the directory name"
 grep -qx -- '- Communication: English' "$REPO_DIR/CLAUDE.md" || fail "the language is not English"
 [ -z "$(git_in rev-list --all 2>/dev/null)" ] || fail "a commit without WT_COMMIT"
+# A new .claude/settings.json: the handoff hook and the threshold, as in this repository.
+expect_same .claude/settings.json "$ROOT/.claude/settings.json"
+grep -q '^installer [0-9a-f]* .claude/settings.json$' "$REPO_DIR/.claude/workflow-template/manifest" \
+    || fail "the manifest misses the installer settings.json"
+
+# --- Hide commits: the new settings.json holds attribution too ---
+new_dir hide-commits
+installer ok WT_HIDE_COMMITS=y -- --yes
+expect_settings "attribution or hook" '
+assert data.pop("attribution") == {"commit": "", "pr": ""}
+assert data == root'
 
 # --- A wrong value: an error with the variable, nothing changed ---
 new_dir wrong-value
@@ -149,13 +168,45 @@ git_in add -A && git_in commit -qm "project"
 installer ok WT_NAME=demo WT_HIDE_COMMITS=y WT_COMMIT=y -- --yes
 expect_file CLAUDE.md "my claude"
 expect_file .claude/skills/my-skill/SKILL.md "my skill"
-expect_file .claude/settings.json '{"model": "opus"}'
+expect_settings "the merge" 'assert data == {"model": "opus", **root}, data'
 expect_file main.py "code"
 grep -q '^# demo ' "$REPO_DIR/.claude/workflow-template/CLAUDE.md.installed" || fail "no filled CLAUDE.md copy"
 grep -q '^installer ' "$REPO_DIR/.claude/workflow-template/manifest" && fail "the project settings.json is in the manifest"
 expect_log "CLAUDE.md is kept"
 expect_log ".claude/settings.json is kept"
+expect_log "the installer added the SessionStart handoff hook"
+expect_log '"attribution": { "commit": "", "pr": "" }'
 [ -f "$REPO_DIR/.claude/skills/commit/SKILL.md" ] || fail "template skills are missing"
+
+# --- The project settings.json with its own threshold and hooks ---
+new_repo own-settings
+mkdir -p "$REPO_DIR/.claude"
+cat > "$REPO_DIR/.claude/settings.json" <<'JSON'
+{
+  "autoCompactWindow": 200000,
+  "hooks": {
+    "SessionStart": [{"matcher": "startup", "hooks": [{"type": "command", "command": "echo hi"}]}],
+    "Stop": [{"hooks": [{"type": "command", "command": "echo bye"}]}]
+  }
+}
+JSON
+installer ok -- --yes
+expect_settings "own keys" '
+assert data["autoCompactWindow"] == 200000
+assert data["hooks"]["Stop"] == [{"hooks": [{"type": "command", "command": "echo bye"}]}]
+assert data["hooks"]["SessionStart"][0]["matcher"] == "startup"
+assert data["hooks"]["SessionStart"][1:] == root["hooks"]["SessionStart"], data'
+expect_missing .claude/settings.json.tmp
+grep -q '^installer ' "$REPO_DIR/.claude/workflow-template/manifest" && fail "the project settings.json is in the manifest"
+
+# --- The project settings.json that is not JSON stays as is ---
+new_repo bad-settings
+mkdir -p "$REPO_DIR/.claude"
+echo '{ broken' > "$REPO_DIR/.claude/settings.json"
+installer ok -- --yes
+expect_file .claude/settings.json '{ broken'
+expect_missing .claude/settings.json.tmp
+expect_log "Add the hook and the compaction threshold by hand"
 
 # --- Scenario 3: the older workflow ---
 # old_workflow: a current installation without the manifest, with changes of the
