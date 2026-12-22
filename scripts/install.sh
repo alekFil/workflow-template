@@ -87,7 +87,11 @@ fi
 TMPDIR_WT=$(mktemp -d /tmp/workflow-template-XXXXXX)
 UPDATE_STARTED=false
 UPDATE_BRANCH=""
-PREV_BRANCH=""
+# The branch (or the commit of a detached HEAD) the run started on, and the base of
+# the update branch. SWITCHED – the run checked out the base (goto_base).
+PREV_REF=""
+BASE_NAME=""
+SWITCHED=false
 # What "git clean" of the undo command covers: the paths the run may create.
 UNDO_PATHS=".claude WORKFLOW.md"
 UNDO_NOTE=""
@@ -97,11 +101,15 @@ cleanup() {
     if [ "$rc" -ne 0 ] && [ "$UPDATE_STARTED" = true ]; then
         echo -e "${RED}The update stopped halfway.${NC} The working tree was clean before it; to undo:"
         if [ -n "$UPDATE_BRANCH" ]; then
-            echo "  git checkout -f $PREV_BRANCH && git clean -fd -- $UNDO_PATHS && git branch -D $UPDATE_BRANCH"
+            echo "  git checkout -f $PREV_REF && git clean -fd -- $UNDO_PATHS && git branch -D $UPDATE_BRANCH"
         else
             echo "  git checkout -f -- . && git clean -fd -- $UNDO_PATHS"
         fi
         [ -n "$UNDO_NOTE" ] && echo "$UNDO_NOTE"
+    elif [ "$SWITCHED" = true ] && [ "$UPDATE_STARTED" = false ] && [ -z "$UPDATE_BRANCH" ]; then
+        # Nothing changed on the base: go back to the branch of the start. After a
+        # finished update UPDATE_STARTED is false again, but the update branch is set.
+        git checkout -q "$PREV_REF" || echo "Return to your branch: git checkout $PREV_REF"
     fi
 }
 trap cleanup EXIT
@@ -174,26 +182,47 @@ prepare_template() {
     TEMPLATE_CONF="$TEMPLATE_DIR/.claude/workflow.conf"
     sed_inplace "s|{BRANCH_MODEL}|$BRANCH_MODEL|;s|{MERGE_MODE}|$MERGE_MODE|" "$TEMPLATE_CONF"
 
-    # Profile settings
+    # Profile settings. DECISIONS_DIR and PRODUCT_FILE are settled before
+    # (settle_docs_paths, or the project workflow.conf on an update).
     if [ "$PROFILE" != "project" ]; then
         set_conf CODE_DIR code
         set_conf CODE_REPO "${CODE_REPO:-}"
     fi
-    if [ "$PROFILE" = "own-oss" ]; then
-        # Public ADRs live in the code repository; the product file stays private here.
-        set_conf DECISIONS_DIR code/docs/decisions
-        rm -rf "$TEMPLATE_DIR/docs/decisions"
-    fi
     if [ "$PROFILE" = "contribution" ]; then
         set_conf UPSTREAM_REPO "${UPSTREAM_REPO:-}"
         set_conf UPSTREAM_BRANCH "${UPSTREAM_BRANCH:-}"
-        set_conf DECISIONS_DIR none
-        set_conf PRODUCT_FILE none
-        rm -rf "$TEMPLATE_DIR/docs"
     fi
+    set_conf DECISIONS_DIR "$DECISIONS_DIR"
+    set_conf PRODUCT_FILE "$PRODUCT_FILE"
     set_conf PROFILE "$PROFILE"
+    prepare_docs
 }
 set_conf() { sed_inplace "s|^$1=.*|$1=$(sed_escape "$2")|" "$TEMPLATE_CONF"; }
+
+# Move docs/ of the template out of it into DOCS_SRC, the ADR index and the product
+# file at their places: DECISIONS_DIR and PRODUCT_FILE. Own-oss keeps public ADRs in
+# the code repository, so the index is not copied there; "none" copies nothing.
+prepare_docs() {
+    DOCS_SRC="$TMPDIR_WT/docs-src"
+    local stash="$TMPDIR_WT/docs-stash"
+    rm -rf "$DOCS_SRC" "$stash"
+    mkdir -p "$DOCS_SRC" "$stash"
+    [ -d "$TEMPLATE_DIR/docs/decisions" ] && mv "$TEMPLATE_DIR/docs/decisions" "$stash/decisions"
+    [ -f "$TEMPLATE_DIR/docs/product.md" ] && mv "$TEMPLATE_DIR/docs/product.md" "$stash/product.md"
+    if [ -d "$TEMPLATE_DIR/docs" ]; then
+        find "$TEMPLATE_DIR/docs" -depth -type d -empty -exec rmdir {} \;
+        [ -d "$TEMPLATE_DIR/docs" ] && mv "$TEMPLATE_DIR/docs" "$DOCS_SRC/docs"
+    fi
+    if [ -d "$stash/decisions" ] && [ "$PROFILE" = "project" ] && [ "$DECISIONS_DIR" != none ]; then
+        mkdir -p "$DOCS_SRC/$DECISIONS_DIR"
+        cp -a "$stash/decisions/." "$DOCS_SRC/$DECISIONS_DIR/"
+    fi
+    if [ -f "$stash/product.md" ] && [ "$PRODUCT_FILE" != none ]; then
+        mkdir -p "$DOCS_SRC/$(dirname "$PRODUCT_FILE")"
+        cp "$stash/product.md" "$DOCS_SRC/$PRODUCT_FILE"
+    fi
+    true
+}
 
 # Files the template owns, relative to the directory $1, one per line, sorted.
 owned_files() {
@@ -272,21 +301,162 @@ check_value() {
     die "$var must be one of: $* (got: '$value')"
 }
 
-# copy_missing <dir>: copy the files of the template directory that the project does
-# not have; existing files stay. An explicit check instead of "cp -n": its behavior
-# differs between cp versions. -L also keeps a broken symlink, which -e reports as
-# missing. The copied paths go to COPIED.
+# copy_missing <root> <path>: copy the files under <root>/<path> that the project
+# does not have at <path>; existing files stay. An explicit check instead of "cp -n":
+# its behavior differs between cp versions. -L also keeps a broken symlink, which -e
+# reports as missing. The copied paths go to COPIED.
 COPIED=()
 copy_missing() {
-    local src dst
-    [ -d "$TEMPLATE_DIR/$1" ] || return 0
+    local root="$1" src dst
+    [ -e "$root/$2" ] || return 0
     while IFS= read -r -d '' src; do
-        dst="$1/${src#"$TEMPLATE_DIR/$1/"}"
+        dst=${src#"$root/"}
         if [ -e "$dst" ] || [ -L "$dst" ]; then continue; fi
         mkdir -p "$(dirname "$dst")"
         cp "$src" "$dst"
         COPIED+=("$dst")
-    done < <(find "$TEMPLATE_DIR/$1" -type f -print0)
+    done < <(find "$root/$2" -type f -print0)
+}
+# copy_docs: the missing files of DOCS_SRC (prepare_docs).
+copy_docs() {
+    local entry
+    for entry in "$DOCS_SRC"/* "$DOCS_SRC"/.[!.]*; do
+        [ -e "$entry" ] && copy_missing "$DOCS_SRC" "$(basename "$entry")"
+    done
+    true
+}
+
+# --- The place of ADRs and the product file ---
+
+# The configuration of a documentation site generator in the project, empty if none:
+# files in docs/ of such a project may go on the site. A docs/ folder alone is not a
+# site.
+find_docs_site() {
+    local f
+    for f in mkdocs.yml mkdocs.yaml zensical.toml \
+        docusaurus.config.js docusaurus.config.ts docusaurus.config.mjs docusaurus.config.cjs \
+        book.toml docs/conf.py docs/source/conf.py .vitepress docs/.vitepress \
+        hugo.toml hugo.yaml hugo.json _config.yml docs/_config.yml \
+        antora-playbook.yml .readthedocs.yaml .readthedocs.yml; do
+        if [ -e "$f" ]; then
+            echo "$f"
+            return 0
+        fi
+    done
+}
+
+# check_rel_path <variable> <path>: a path relative to the project root that stays
+# inside the project and away from .git and the workflow files; the error names the
+# variable.
+check_rel_path() {
+    local var="$1" p="$2" part parts dir root real
+    [ -n "$p" ] || die "$var is empty; nothing is changed."
+    case "$p" in
+        /*) die "$var must be a path relative to the project root (got: '$p'); nothing is changed." ;;
+    esac
+    [[ "$p" =~ ^[A-Za-z0-9._/-]+$ ]] \
+        || die "$var may hold only letters, digits and . _ / - (got: '$p'); nothing is changed."
+    IFS=/ read -ra parts <<< "$p"
+    for part in "${parts[@]}"; do
+        case "$part" in
+            ""|.|..) die "$var must not hold empty, . or .. parts (got: '$p'); nothing is changed." ;;
+            # dirname, cp and mkdir read such a part as an option.
+            -*) die "$var must not hold parts that start with - (got: '$p'); nothing is changed." ;;
+        esac
+    done
+    case "$p" in
+        */) die "$var must not end with / (got: '$p'); nothing is changed." ;;
+        .git|.git/*|.claude|.claude/*|.context|.context/*|CLAUDE.md|WORKFLOW.md)
+            die "$var must not point into .git or the workflow files (got: '$p'); nothing is changed." ;;
+    esac
+    # An existing file on the way blocks the folders under it.
+    dir=$(dirname "$p")
+    while [ "$dir" != . ]; do
+        { [ -e "$dir" ] || [ -L "$dir" ]; } && [ ! -d "$dir" ] \
+            && die "$var leads through the file $dir (got: '$p'); nothing is changed."
+        dir=$(dirname "$dir")
+    done
+    # A symlink on the way may lead out of the project: resolve the nearest existing
+    # folder.
+    dir="$p"
+    while [ "$dir" != . ] && [ ! -d "$dir" ]; do dir=$(dirname "$dir"); done
+    root=$(pwd -P)
+    real=$(cd "$dir" && pwd -P)
+    case "$real" in
+        "$root"|"$root"/*) ;;
+        *) die "$var leads outside the project (got: '$p'); nothing is changed." ;;
+    esac
+}
+
+# default_docs_paths: fill an empty DECISIONS_DIR and PRODUCT_FILE with the defaults
+# of the profile.
+default_docs_paths() {
+    case "$PROFILE" in
+        contribution) DECISIONS_DIR=${DECISIONS_DIR:-none}; PRODUCT_FILE=${PRODUCT_FILE:-none} ;;
+        # Own-oss: public ADRs live in the code repository.
+        own-oss) DECISIONS_DIR=${DECISIONS_DIR:-code/docs/decisions} ;;
+    esac
+    DECISIONS_DIR=${DECISIONS_DIR:-docs/decisions}
+    PRODUCT_FILE=${PRODUCT_FILE:-docs/product.md}
+}
+
+# DECISIONS_DIR and PRODUCT_FILE, before any change. The value of the project
+# workflow.conf stays (take-over); a missing value comes from WT_DECISIONS_DIR and
+# WT_PRODUCT_FILE. Without them, a project with a documentation site gets a question,
+# with --yes an error; other projects get docs/decisions and docs/product.md.
+settle_docs_paths() {
+    if [ "$PROFILE" = "contribution" ]; then
+        DECISIONS_DIR=none
+        PRODUCT_FILE=none
+        return 0
+    fi
+    local dec_var=WT_DECISIONS_DIR prod_var=WT_PRODUCT_FILE site
+    DECISIONS_DIR=""
+    PRODUCT_FILE=""
+    if [ "$TAKE_OVER" = true ]; then
+        DECISIONS_DIR=$(conf_value DECISIONS_DIR)
+        PRODUCT_FILE=$(conf_value PRODUCT_FILE)
+        [ -n "$DECISIONS_DIR" ] && dec_var="DECISIONS_DIR of $CONF"
+        [ -n "$PRODUCT_FILE" ] && prod_var="PRODUCT_FILE of $CONF"
+    fi
+    [ "$PROFILE" = "own-oss" ] && [ -z "$DECISIONS_DIR" ] && DECISIONS_DIR=code/docs/decisions
+    DECISIONS_DIR=${DECISIONS_DIR:-${WT_DECISIONS_DIR:-}}
+    PRODUCT_FILE=${PRODUCT_FILE:-${WT_PRODUCT_FILE:-}}
+    if { [ -z "$DECISIONS_DIR" ] || [ -z "$PRODUCT_FILE" ]; } && site=$(find_docs_site) && [ -n "$site" ]; then
+        if [ "$ASSUME_YES" = true ]; then
+            die "the project has a documentation site ($site), and ADRs and the product file in docs/ may go on it. Set WT_DECISIONS_DIR and WT_PRODUCT_FILE (docs/decisions and docs/product.md keep the defaults); nothing is changed."
+        fi
+        echo "The project has a documentation site ($site): ADRs and the product file in docs/ may go on it."
+        if [ -z "$DECISIONS_DIR" ]; then
+            ask "Folder of ADRs (default: docs/decisions): " docs/decisions
+            DECISIONS_DIR="$REPLY_VAL"
+        fi
+        if [ -z "$PRODUCT_FILE" ]; then
+            ask "Product file (default: docs/product.md): " docs/product.md
+            PRODUCT_FILE="$REPLY_VAL"
+        fi
+    fi
+    default_docs_paths
+    DECISIONS_DIR=${DECISIONS_DIR%/}
+    # Own-oss: the ADRs live in the code repository (code/ may be a symlink), and the
+    # installer copies nothing there.
+    if [ "$DECISIONS_DIR" != none ] && [ "$PROFILE" != own-oss ]; then
+        check_rel_path "$dec_var" "$DECISIONS_DIR"
+        { [ -e "$DECISIONS_DIR" ] || [ -L "$DECISIONS_DIR" ]; } && [ ! -d "$DECISIONS_DIR" ] \
+            && die "$dec_var is a file, not a folder (got: '$DECISIONS_DIR'); nothing is changed."
+    fi
+    if [ "$PRODUCT_FILE" != none ]; then
+        check_rel_path "$prod_var" "$PRODUCT_FILE"
+        [ -d "$PRODUCT_FILE" ] \
+            && die "$prod_var is a folder, not a file (got: '$PRODUCT_FILE'); nothing is changed."
+    fi
+    [ "$PRODUCT_FILE" = none ] || case "$PRODUCT_FILE" in
+        "$DECISIONS_DIR"|"$DECISIONS_DIR"/*) die "$prod_var must not lie inside the folder of ADRs ($DECISIONS_DIR); nothing is changed." ;;
+    esac
+    case "$DECISIONS_DIR" in
+        "$PRODUCT_FILE"/*) die "$dec_var must not lie under the product file ($PRODUCT_FILE); nothing is changed." ;;
+    esac
+    true
 }
 
 # Keys of the template workflow.conf that the project workflow.conf lacks, with their
@@ -361,9 +531,55 @@ branch_free() {
         die "branch $BRANCH already exists. Merge or delete it, then run install.sh again."
     fi
 }
+# The base of the update branch is the integration branch (.claude/rules/branching.md),
+# not the current branch: the commits of a task branch stay out of the update, and the
+# old workflow is read as the integration branch has it. Checks out the base detached;
+# cleanup returns to PREV_REF until the update branch exists.
+goto_base() {
+    PREV_REF=$(git branch --show-current)
+    [ -n "$PREV_REF" ] || PREV_REF=$(git rev-parse -q --verify HEAD || true)
+    BASE_NAME="$PREV_REF"
+    [ -n "$BRANCH" ] || return 0
+    # A repeated run on the update branch goes on with it.
+    [ "$PREV_REF" = "$BRANCH" ] && return 0
+    git rev-parse -q --verify HEAD >/dev/null || return 0
+    # Candidates in order: dev before main in the dev model; origin/<branch> before
+    # the local branch with MERGE_MODE=pr and origin.
+    local branches=(main) prefixes=(refs/heads/ refs/remotes/origin/) b p sha=""
+    [ "$BRANCH_MODEL" = "dev" ] && branches=(dev main)
+    if [ "$MERGE_MODE" = "pr" ] && git remote get-url origin >/dev/null 2>&1; then
+        if git fetch -q origin; then
+            prefixes=(refs/remotes/origin/ refs/heads/)
+        else
+            echo -e "${YELLOW}Warning:${NC} git fetch origin failed: the base is the local branch."
+        fi
+    fi
+    for b in "${branches[@]}"; do
+        for p in "${prefixes[@]}"; do
+            sha=$(git rev-parse -q --verify "$p$b^{commit}") && break 2
+        done
+    done
+    if [ -z "$sha" ]; then
+        echo -e "${YELLOW}Warning:${NC} no branch main here or in origin: the update branch starts from $PREV_REF."
+        return 0
+    fi
+    BASE_NAME=$b
+    [ "$p" = refs/remotes/origin/ ] && BASE_NAME="origin/$b"
+    if [ "$sha" != "$(git rev-parse HEAD)" ]; then
+        echo "The update branch starts from $BASE_NAME; $PREV_REF is not changed."
+        # Git overwrites ignored files without a question, and the way back deletes
+        # them: an ignored file the base tracks would be lost.
+        local clash
+        clash=$(LC_ALL=C comm -12 \
+            <(git ls-files -o -i --exclude-standard | LC_ALL=C sort) \
+            <(git ls-tree -r --name-only "$sha" | LC_ALL=C sort))
+        [ -z "$clash" ] || die "$BASE_NAME tracks files that are ignored here: $(echo $clash). Move them away, then run install.sh again; nothing is changed."
+        git checkout -q --detach "$sha"
+        SWITCHED=true
+    fi
+}
 start_changes() {
     UPDATE_STARTED=true
-    PREV_BRANCH=$(git branch --show-current)
     if [ -n "$BRANCH" ]; then
         git checkout -q -b "$BRANCH"
         UPDATE_BRANCH="$BRANCH"
@@ -375,9 +591,12 @@ commit_report() {
     if [ "$COMMIT" = false ]; then
         echo "The workflow files are hidden from git: nothing is committed."
     elif [ -n "$BRANCH" ]; then
-        echo "Committed on $BRANCH (from $PREV_BRANCH). Review it, then merge it as any task branch."
+        echo "Committed on $BRANCH (from $BASE_NAME). Review it, then merge it as any task branch."
+        if [ -n "$PREV_REF" ] && [ "$PREV_REF" != "$BASE_NAME" ] && [ "$PREV_REF" != "$BRANCH" ]; then
+            echo "Your branch $PREV_REF is not changed."
+        fi
     else
-        echo "Committed on $PREV_BRANCH."
+        echo "Committed on $PREV_REF."
     fi
 }
 
@@ -386,21 +605,30 @@ update_workflow() {
     echo -e "${BLUE}workflow-template – updating the workflow of this project${NC}"
     echo ""
 
+    # These keys choose the base, so they come from the current branch; the rest is
+    # read on the base.
     PROFILE=$(manifest_answer PROFILE)
-    PROJECT_NAME=$(manifest_answer PROJECT_NAME)
-    COMM_LANG=$(manifest_answer COMM_LANG)
-    CONTEXT_LANG=$(manifest_answer CONTEXT_LANG)
-    CODE_LANG=$(manifest_answer CODE_LANG)
     PROFILE=${PROFILE:-project}
     BRANCH_MODEL=$(conf_value BRANCH_MODEL)
     MERGE_MODE=$(conf_value MERGE_MODE)
     BRANCH_MODEL=${BRANCH_MODEL:-trunk}
     MERGE_MODE=${MERGE_MODE:-local}
+
+    plan_git
+    goto_base
+    [ -f "$MANIFEST" ] || die "$BASE_NAME has no install manifest ($MANIFEST): merge the installation into it first; nothing is changed."
+    PROJECT_NAME=$(manifest_answer PROJECT_NAME)
+    COMM_LANG=$(manifest_answer COMM_LANG)
+    CONTEXT_LANG=$(manifest_answer CONTEXT_LANG)
+    CODE_LANG=$(manifest_answer CODE_LANG)
     CODE_REPO=$(conf_value CODE_REPO)
     UPSTREAM_REPO=$(conf_value UPSTREAM_REPO)
     UPSTREAM_BRANCH=$(conf_value UPSTREAM_BRANCH)
+    # The update does not touch docs/: the values only fill the template workflow.conf.
+    DECISIONS_DIR=$(conf_value DECISIONS_DIR)
+    PRODUCT_FILE=$(conf_value PRODUCT_FILE)
+    default_docs_paths
 
-    plan_git
     fetch_template
     prepare_template
 
@@ -564,11 +792,12 @@ resolve_old_paths() {
 take_over() {
     echo -e "${BLUE}workflow-template – taking over the older workflow of this project${NC}"
     echo ""
-    resolve_old_paths
 
     # The project values stay; a key the project lacks comes from WT_*, else the
     # default; without --yes the installer asks for it. These keys shape the template,
     # the branch and the manifest, so they are settled here, before any of them.
+    # PROFILE, BRANCH_MODEL and MERGE_MODE choose the base of the update branch, so
+    # they come from the current branch; the rest is read on the base.
     PROFILE=$(conf_value PROFILE)
     if [ -z "$PROFILE" ]; then
         ask "Profile [project/own-oss/contribution] (default: ${WT_PROFILE:-project}): " "${WT_PROFILE:-project}"
@@ -592,6 +821,14 @@ take_over() {
     fi
     check_value BRANCH_MODEL "$BRANCH_MODEL" trunk dev
     check_value MERGE_MODE "$MERGE_MODE" local pr
+
+    plan_git
+    goto_base
+    [ -f "$MANIFEST" ] && die "$BASE_NAME has the install manifest: update it without --take-over; nothing is changed."
+    has_old_workflow || die "$BASE_NAME has no older workflow to take over: merge it there first; nothing is changed."
+    branch_free
+    resolve_old_paths
+
     CODE_REPO=$(conf_value CODE_REPO)
     UPSTREAM_REPO=$(conf_value UPSTREAM_REPO)
     UPSTREAM_BRANCH=$(conf_value UPSTREAM_BRANCH)
@@ -610,9 +847,7 @@ take_over() {
         fi
         [ -n "$UPSTREAM_REPO" ] || die "the contribution profile needs the upstream repository: set WT_UPSTREAM_REPO."
     fi
-
-    plan_git
-    branch_free
+    settle_docs_paths
 
     ask "Project name (default: ${WT_NAME:-$(basename "$PWD")}): " "${WT_NAME:-$(basename "$PWD")}"
     PROJECT_NAME="$REPLY_VAL"
@@ -637,7 +872,10 @@ take_over() {
     write_manifest "$TMPDIR_WT/manifest" "${lines%$'\n'}"
 
     # Apply. The manifest goes last: an interrupted take-over leaves no manifest.
-    UNDO_PATHS=".claude .context docs CLAUDE.md WORKFLOW.md"
+    UNDO_PATHS=".claude .context CLAUDE.md WORKFLOW.md"
+    [ -d "$DOCS_SRC/docs" ] && UNDO_PATHS+=" docs"
+    [ "$DECISIONS_DIR" != none ] && [ -e "$DOCS_SRC/$DECISIONS_DIR" ] && UNDO_PATHS+=" $DECISIONS_DIR"
+    [ "$PRODUCT_FILE" != none ] && UNDO_PATHS+=" $PRODUCT_FILE"
     start_changes
     if [ "$COMMIT" = false ] && [ ${#OLD_RELS[@]} -gt 0 ]; then
         # Hidden from git: nothing restores a deleted file, so keep a copy.
@@ -659,8 +897,8 @@ take_over() {
         cp -a "$TEMPLATE_DIR/$path" "$path"
     done < <(owned_files "$TEMPLATE_DIR")
     COPIED=()
-    copy_missing .context
-    copy_missing docs
+    copy_missing "$TEMPLATE_DIR" .context
+    copy_docs
     local claude_kept=true
     if [ ! -e CLAUDE.md ] && [ ! -L CLAUDE.md ]; then
         cp "$TEMPLATE_DIR/CLAUDE.md" CLAUDE.md
@@ -678,7 +916,14 @@ take_over() {
     cp "$TEMPLATE_DIR/CLAUDE.md" "$CLAUDE_BASE"
     cp "$TMPDIR_WT/manifest" "$MANIFEST"
 
+    # status.md is generated by /report and ignored by the template: an old workflow
+    # may have committed it. It leaves the index and stays on disk.
+    local untracked=()
     if [ "$COMMIT" = true ]; then
+        if git ls-files --error-unmatch .context/status.md >/dev/null 2>&1; then
+            git rm -q --cached .context/status.md
+            untracked+=(.context/status.md)
+        fi
         git add -A .
         git commit -q -m "chore: take over workflow from template"
     fi
@@ -691,6 +936,7 @@ take_over() {
     list "Added:" "${added[@]}"
     list "Deleted (old paths of the arguments):" "${removed[@]}"
     list "Added – missing in the project:" "${COPIED[@]}"
+    list "Removed from git, kept on disk:" "${untracked[@]}"
     list "New settings in $CONF:" "${CONF_KEYS[@]}"
     [ "$GI_CHANGED" = true ] && echo "The template block of .gitignore is updated."
     [ -n "$UNDO_NOTE" ] && echo "$UNDO_NOTE"
@@ -755,6 +1001,7 @@ env_answers() {
         BRANCH_MODEL=trunk
         MERGE_MODE=pr
     fi
+    settle_docs_paths
 }
 
 # The answers from the questions, in the order of the profile.
@@ -850,6 +1097,9 @@ ask_answers() {
     fi
 
     echo ""
+    settle_docs_paths
+
+    echo ""
     echo "  Profile:        $PROFILE"
     echo "  Project:        $PROJECT_NAME"
     [ -n "${CODE_REPO:-}" ] && echo "  Code repo:      $CODE_REPO → code/"
@@ -859,6 +1109,8 @@ ask_answers() {
     echo "  Context files:  $CONTEXT_LANG"
     echo "  Code comments:  $CODE_LANG"
     echo "  Workflow docs:  English"
+    [ "$DECISIONS_DIR" != none ] && echo "  ADRs:           $DECISIONS_DIR"
+    [ "$PRODUCT_FILE" != none ] && echo "  Product file:   $PRODUCT_FILE"
     if [ "$PROFILE" != "project" ]; then
         echo "  Assistant: in this private devmeta repository"
     elif [[ "$HIDE_FILES" == "y" || "$HIDE_FILES" == "Y" ]]; then
@@ -935,17 +1187,19 @@ for skill in "$TEMPLATE_DIR"/.claude/skills/*/; do
     fi
 done
 
-# Workflow files are replaced. The project's CLAUDE.md and its files in .context/ and
-# docs/ are never overwritten: only the missing ones are added.
+# Workflow files are replaced. The project's CLAUDE.md, its files in .context/, the
+# ADR folder and the product file are never overwritten: only the missing ones are
+# added.
+# docs/ of the template is in DOCS_SRC already (prepare_docs).
 for item in "$TEMPLATE_DIR"/* "$TEMPLATE_DIR"/.[!.]*; do
     [ -e "$item" ] || continue
     case "$(basename "$item")" in
-        docs|.context|CLAUDE.md) continue ;;
+        .context|CLAUDE.md) continue ;;
     esac
     cp -a "$item" .
 done
-copy_missing .context
-copy_missing docs
+copy_missing "$TEMPLATE_DIR" .context
+copy_docs
 CLAUDE_KEPT=false
 if [ -e CLAUDE.md ] || [ -L CLAUDE.md ]; then
     CLAUDE_KEPT=true

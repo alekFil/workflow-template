@@ -25,6 +25,17 @@ else
     TTY=/dev/stdin
 fi
 
+# The project documents stay: ADRs and the product file, at the places of
+# workflow.conf (read before it goes).
+DOC_PATHS=()
+for key in DECISIONS_DIR PRODUCT_FILE; do
+    value=$(sed -n "s/^$key=//p" .claude/workflow.conf 2>/dev/null | tail -1 | sed -e "s/^['\"]//" -e "s/['\"]\$//")
+    if [ -z "$value" ]; then
+        [ "$key" = DECISIONS_DIR ] && value=docs/decisions || value=docs/product.md
+    fi
+    [ "$value" != none ] && [ -e "$value" ] && DOC_PATHS+=("$value")
+done
+
 # With the install manifest only the files the template installed leave .claude/;
 # the project's own files there stay. Without it (an older installation) the whole
 # .claude/ goes, as before.
@@ -100,5 +111,8 @@ if [ -d ".claude" ]; then
     echo "Kept in .claude/ – files the template did not install:"
     find .claude -type f | LC_ALL=C sort | sed 's/^/  /'
 fi
-[ -d "docs" ] && echo "Project documents in docs/ (product.md, decisions/) are kept – remove them manually if needed."
+if [ ${#DOC_PATHS[@]} -gt 0 ]; then
+    echo "Project documents are kept – remove them manually if needed:"
+    printf '  %s\n' "${DOC_PATHS[@]}"
+fi
 echo "Changes are not committed – stage and commit manually if needed."
