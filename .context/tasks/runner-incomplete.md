@@ -129,3 +129,17 @@ Edit:
 
 - `/check-plan`: `INSPECTED` для закрытой попытки, `/retro` в списке файлов,
   разделы «Acceptance only» и «Deliver the attempt», проверка двух слоев `/go`.
+- `/polish`: общий метод `card_versions` для `load_done_card` и
+  `load_attempt_card`; ветка закрытой попытки в `execute`, а не в `close_attempt`.
+- `/code-review`: закрытая попытка доставляется, только если коммит удаления
+  карточки несет `Closes-Task: <slug>`. Иначе `error`. Тест
+  `test_deliver_an_attempt_that_deletes_the_card`.
+- `/code-review`: `template/WORKFLOW.md` говорит «сначала доставь, потом сделай
+  шаг на ветке задачи». Runner доставляет только сохраненную попытку.
+- Проверка `/retro` получила статус `incomplete`.
+
+## ADR candidates
+
+- Признак шага – точное имя навыка в вызове `Skill` из `run.jsonl`. Лидер может
+  доставить `incomplete` через `--accept-only` до выполнения шага: проверка
+  runner сигнализирует о пропуске, но не запрещает доставку.
