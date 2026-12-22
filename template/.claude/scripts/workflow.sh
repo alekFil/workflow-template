@@ -5,7 +5,8 @@
 #   workflow.sh tasks       list open task cards (in-progress first, then by priority)
 #   workflow.sh tasks --all also list rejected cards
 #   workflow.sh roadmap     open task cards grouped by milestone, with dependencies
-#   workflow.sh done        list closed tasks from "Closes-Task:" lines of commits
+#   workflow.sh done        list closed tasks from "Closes-Task:" lines of commits,
+#                           each slug once, in its newest closing commit
 #   workflow.sh bootstrap   devmeta profiles: clone the code repository into
 #                           CODE_DIR, add the upstream remote, install the leak guard
 #   workflow.sh hosting     where pull requests live: github, gitlab or other
@@ -205,6 +206,9 @@ done_tasks() {
     # (in the context repository); "Milestone: <value>" is optional. The lines may sit
     # in any paragraph: git sees trailers only in the last one, and a separate
     # "Co-Authored-By:" paragraph after them would hide the task.
+    # A task closed twice (a rerun of a run that had already closed it) shows once, in
+    # its newest closing commit: git log goes from new to old, so a slug already seen
+    # is dropped from older commits, and a commit left without slugs is not printed.
     # Each commit starts with a header line marked by \036, then its message.
     git log --date=short --format='%x1e%h %ad%n%B' | awk '
         function flush() {
@@ -221,7 +225,7 @@ done_tasks() {
         index($0, "\036") == 1 { flush(); head = substr($0, 2); next }
         index($0, "Closes-Task:") == 1 {
             v = value($0, "Closes-Task:")
-            if (v != "") slugs = slugs (slugs == "" ? "" : ",") v
+            if (v != "" && !seen[v]++) slugs = slugs (slugs == "" ? "" : ",") v
             next
         }
         index($0, "Milestone:") == 1 {

@@ -1,6 +1,7 @@
 #!/bin/bash
 # Checks that workflow.sh done finds "Closes-Task:" lines in any paragraph of a commit
-# message and ignores mentions that are not such lines.
+# message and ignores mentions that are not such lines. A task closed in several commits
+# shows once, in the newest of them.
 # Usage: bash scripts/tests/workflow-done.sh
 set -euo pipefail
 
@@ -76,6 +77,25 @@ Milestone:	mvp"
 commit lowercase "docs: other case
 
 closes-task: nu"
+# A task closed again by a rerun: pi and sigma show only in the newer commits; the
+# first pi commit is left without slugs and disappears, the shared commit keeps rho
+# and its milestone.
+commit pi1 "chore: close task pi
+
+Closes-Task: pi
+Milestone: mvp"
+commit rhosigma "chore: close tasks rho and sigma
+
+Closes-Task: rho
+Closes-Task: sigma
+Milestone: v2"
+commit pi2 "chore: close task pi
+
+Closes-Task: pi
+Milestone: mvp"
+commit sigma2 "chore: close task sigma
+
+Closes-Task: sigma"
 
 # row <hash> <slugs> [<milestones>]: one line of the done output. Without a milestone
 # the line ends with a space, as workflow.sh done prints it.
@@ -83,6 +103,9 @@ row() { printf '%s 2026-12-01 %s %s\n' "$1" "$2" "${3:-}"; }
 
 # shellcheck disable=SC2154  # H_* are set by commit() through eval
 EXPECTED=$(
+    row "$H_sigma2" sigma
+    row "$H_pi2" pi mvp
+    row "$H_rhosigma" rho v2
     row "$H_spacing" xi,omicron mvp
     row "$H_milestone_prose" eta
     row "$H_crlf" zeta mvp
