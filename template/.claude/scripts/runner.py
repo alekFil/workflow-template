@@ -32,8 +32,15 @@ attempt with the agent.
 `--accept-only --base attempt/<slug>-<n>` delivers the attempt without the agent: the
 checks before run on the base commit of the run that saved it, then the runner commits
 `chore: close task <slug>` on the attempt through the owner's hooks, runs the checks
-after on that commit and delivers it as the task branch. Only the commit the run saved
-is delivered; the branch of the attempt does not change.
+after on that commit and delivers it as the task branch. An attempt where the agent
+closed the task gets no closing commit: the checks after run on the attempt itself.
+Only the commit the run saved is delivered; the branch of the attempt does not change.
+
+A run of the agent is complete only if run.jsonl shows a call of the Skill tool whose
+input `skill` is each name of STEPS: polish and code-review. When the checks after
+pass and a step has no call, the status is incomplete: `reason` names the missing
+steps, nothing is delivered, the work is kept as an attempt and the sandbox stays.
+--accept-only does not look for the steps.
 
 Settings in .claude/workflow.conf: RUNNER_CHECK (project check, a shell command),
 RUNNER_TIMEOUT (minutes, for the agent and for each check), RUNNER_ISOLATION (none or
@@ -184,6 +191,8 @@ INSPECTED = "refs/inspected/tip"
 # A branch name the runner accepts for --base: no option, no ref path, no commit.
 BRANCH_PATTERN = r"[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*"
 COMMIT_PATTERN = r"[0-9a-f]{7,40}"
+# The steps of /go the agent must call with the Skill tool: no call – status incomplete.
+STEPS = ("polish", "code-review")
 # A check line of the acceptance script: the result, the marker, the text.
 MARK_LINE = re.compile(r"(OK|FAIL) \[(new|keep)\] (.*)")
 
@@ -802,6 +811,8 @@ class Runner:
         self.no_pr = no_pr
         self.started = time.monotonic()
         self.agent_stopped = False
+        # The STEPS the agent called, see note_steps().
+        self.steps = set()
         self.check_logs = []
         # The acceptance script, read by load_checks().
         self.accept = None
@@ -862,6 +873,8 @@ class Runner:
         self.copy_dir = None
         # The sandbox of the run that saved the attempt, see load_attempt().
         self.attempt_sandbox = None
+        # The attempt has no card: the agent closed the task, see load_attempt_card().
+        self.attempt_closed = False
         # The commit the task branch of the sandbox starts at, and the owner's git
         # identity there: set by prepare_sandbox().
         self.start = None
@@ -1424,20 +1437,30 @@ class Runner:
         self.card = f"{self.conf['TASKS_DIR']}/{self.slug}.md"
         self.card_file = ROOT / self.card
         in_attempt = blob(self.attempt_tip, self.card)
-        if in_attempt is None:
-            raise RunError(
-                f"{self.attempt_name} has no card {self.card}: a closed task is accepted"
-                " by --accept-only without --base"
-            )
-        fields = card_fields(in_attempt)
+        last, in_sandbox = self.card_versions(self.attempt_tip)
+        # The agent closed the task: the commit before the deletion holds the card.
+        self.attempt_closed = in_attempt is None
+        card = last if self.attempt_closed else in_attempt
+        if card is None:
+            raise RunError(f"{self.attempt_name} has no card {self.card}")
+        if self.attempt_closed:
+            # Only the closing commit of the agent deletes the card: a deletion in the
+            # commit of the attempt has no Closes-Task trailer.
+            deleted = git("rev-list", "-1", f"{self.base}..{self.attempt_tip}", "--", self.card)
+            trailer = git(
+                "log", "-1", "--format=%(trailers:key=Closes-Task,valueonly)", deleted
+            ).split()
+            if self.slug not in trailer:
+                raise RunError(
+                    f"{self.attempt_name} deletes {self.card} without the trailer"
+                    f" Closes-Task: {self.slug}"
+                )
+        fields = card_fields(card)
         self.title = fields.get("title") or self.slug
         self.milestone = fields.get("milestone") or None
         self.tip = self.attempt_tip
         self.owner_commit = rev(f"refs/heads/{self.branch}")
         self.check_branch()
-        changes = git("rev-list", f"{self.base}..{self.attempt_tip}", "--", self.card).split()
-        # The first version is the owner's copy the agent run started with.
-        in_sandbox = blob(changes[-1], self.card) if changes else in_attempt
         status = git("status", "--porcelain", "--untracked-files=all", "--", self.card)
         self.card_untracked = status.startswith("??")
         edited = self.card_file.read_bytes() if status and self.card_file.exists() else None
@@ -1612,18 +1635,23 @@ class Runner:
         self.fetch_objects()
         self.owner_commit = rev(f"refs/heads/{self.branch}")
         self.check_branch()
-        changes = git("rev-list", f"{self.base}..{self.tip}", "--", self.card).splitlines()
-        # The commit before the deletion holds the last version of the card.
-        last = blob(f"{changes[0]}^", self.card) if changes else None
+        last, in_sandbox = self.card_versions(self.tip)
         self.title = (card_fields(last) if last else {}).get("title") or self.slug
-        # The first version is the owner's copy the agent run started with.
-        in_sandbox = blob(changes[-1], self.card) if changes else None
         status = git("status", "--porcelain", "--untracked-files=all", "--", self.card)
         self.card_untracked = status.startswith("??")
         edited = self.card_file.read_bytes() if status and self.card_file.exists() else None
         self.card_content = edited
         # clean_up() removes the owner's copy only if it is in the branch as it is.
         self.card_edited = edited is not None and edited == in_sandbox
+
+    def card_versions(self, tip):
+        """The card in base..tip: the version before the newest change (the deletion
+        of a closed task) and the first version, the owner's copy the agent run
+        started with. No change – None and the card at tip."""
+        changes = git("rev-list", f"{self.base}..{tip}", "--", self.card).split()
+        if not changes:
+            return None, blob(tip, self.card)
+        return blob(f"{changes[0]}^", self.card), blob(changes[-1], self.card)
 
     # --- The card ---
 
@@ -1995,7 +2023,22 @@ class Runner:
                 raise RunError(f"claude uses an API key ({source}), not the subscription")
         if event.get("type") == "rate_limit_event":
             self.result["rate_limit"] = event.get("rate_limit_info")
+        if event.get("type") == "assistant":
+            self.note_steps(event.get("message"))
         return event if event.get("type") == "result" else None
+
+    def note_steps(self, message):
+        """Note the STEPS among the Skill calls of an assistant message."""
+        content = message.get("content") if isinstance(message, dict) else None
+        for block in content if isinstance(content, list) else ():
+            if (
+                isinstance(block, dict)
+                and block.get("type") == "tool_use"
+                and block.get("name") == "Skill"
+                and isinstance(block.get("input"), dict)
+                and block["input"].get("skill") in STEPS
+            ):
+                self.steps.add(block["input"]["skill"])
 
     def keep_result(self, event):
         self.result["report"] = event.get("result")
@@ -2020,6 +2063,15 @@ class Runner:
                 failed.append(f"{check['name']} ({'; '.join(texts)})" if texts else check["name"])
         if failed:
             raise RunError(f"failed checks: {', '.join(failed)}", "check-failed")
+
+    def check_steps(self):
+        """The agent called every step of STEPS: /go skips none to save time."""
+        missing = [f"/{step}" for step in STEPS if step not in self.steps]
+        if missing:
+            raise RunError(
+                f"the agent skipped {', '.join(missing)}: no Skill call in the log",
+                "incomplete",
+            )
 
     def check_secret(self, tip=None):
         """The branch goes to the hosting: it must not carry the token."""
@@ -2180,7 +2232,11 @@ class Runner:
         self.prepare_isolation()
         if self.attempt_name:
             self.run_checks(self.source, self.base, "before", self.judge_before)
-            self.close_attempt()
+            if self.attempt_closed:
+                # The agent closed the task: deliver() takes the attempt from INSPECTED.
+                git("update-ref", INSPECTED, self.attempt_tip, cwd=self.inspection())
+            else:
+                self.close_attempt()
         elif self.accept_only:
             # The sandbox holds the work of the agent: it stays until the delivery.
             self.run_checks(self.origin, self.base, "before", self.judge_before)
@@ -2189,6 +2245,8 @@ class Runner:
         # Before the checks: their containers must not get the token either.
         self.check_secret()
         self.accept_result()
+        if not self.accept_only:
+            self.check_steps()
         self.deliver()
         self.result["status"] = "finished"
         try:
