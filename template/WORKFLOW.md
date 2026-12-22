@@ -139,6 +139,22 @@ The result is JSON: `status`, `base`, `pull_request`, `report` of the agent,
 `next`, the command that finishes the task after the merge, and `attempt`, the work
 of a run that delivered nothing.
 
+### Steps of `/go`
+
+The runner checks that the agent ran `/polish` and `/code-review`. A step counts
+when `run.jsonl` of the run has a call of the tool `Skill` with the input `skill`
+equal to `polish` or `code-review`; the input may also hold `args`. Only the exact
+name counts: `template:polish` or `polish-lite` does not.
+
+- The checks after the run pass, and a step has no call – the status is
+  `incomplete`, `reason` names the missing steps.
+- The runner then delivers nothing: no task branch, no push, no pull request. The
+  work stays in `attempt/<slug>-<n>` and the sandbox stays, as after `check-failed`.
+- A failed check gives `check-failed`, the steps are not looked at.
+- `--accept-only` starts no agent and does not look for the steps. Deliver the run
+  with `--accept-only` or with `--accept-only --base attempt/<slug>-<n>`, then do
+  the missing step on the task branch: its commits go to the pull request.
+
 ### Acceptance script
 
 The script prints one check line per check, on stdout or stderr:
@@ -219,9 +235,10 @@ python3 .claude/scripts/runner.py session-tab-copies --base feature/session-tabs
 
 ### Acceptance only
 
-After `check-failed` the sandbox of the run stays. When the code of the agent is right
-and the acceptance script is wrong, fix the script, mark it with `accept-ok` after the
-second opinion on the fix, and check the same branch again, without a new agent:
+After `check-failed` and `incomplete` the sandbox of the run stays. When the code of the
+agent is right and the acceptance script is wrong, fix the script, mark it with
+`accept-ok` after the second opinion on the fix, and check the same branch again,
+without a new agent:
 
 ```bash
 python3 .claude/scripts/runner.py <slug> --accept-only
@@ -246,7 +263,8 @@ python3 .claude/scripts/runner.py <slug> --accept-only
 
 A run of the agent that delivers nothing keeps the work of the agent in a local branch
 `attempt/<slug>-<n>`. This happens after `timeout`, `stopped`, `limit`, `check-failed`,
-`error` and a stop signal. A run where the agent did not start leaves no attempt.
+`incomplete`, `error` and a stop signal. A run where the agent did not start leaves no
+attempt.
 
 - The branch holds the commits of the task branch of the sandbox and one commit
   `chore: attempt <n> of <slug>` with the uncommitted files, new files too. Files of
@@ -283,7 +301,8 @@ branch of the sandbox.
 ### Deliver the attempt
 
 The work of the attempt may already pass the acceptance: the run stopped on the time
-limit before `/close`. Deliver the attempt without the agent:
+limit before `/close`, or ended with `incomplete`. Deliver the attempt without the
+agent:
 
 ```bash
 python3 .claude/scripts/runner.py <slug> --accept-only --base attempt/<slug>-1
@@ -299,13 +318,16 @@ python3 .claude/scripts/runner.py <slug> --accept-only --base attempt/<slug>-1
   card and adds the trailer `Closes-Task: <slug>`, and `Milestone: <value>` if the
   card has `milestone`. The commit runs your hooks, as the commit of the attempt
   does. The author is your git identity. A refused commit – `error`.
-- The checks after run on the closing commit. When they pass, the delivery is the
-  same as in a normal run, `--no-pr` too. The sandbox of the run of the attempt is
-  removed.
+- An attempt without the card, where the agent closed the task, gets no closing
+  commit: the runner delivers the commit of the attempt as it is. The commit that
+  deletes the card must carry `Closes-Task: <slug>`, otherwise – `error`.
+- The checks after run on the closing commit, or on the attempt of a closed task. When
+  they pass, the delivery is the same as in a normal run, `--no-pr` too. The sandbox of
+  the run of the attempt is removed.
 - On `check-failed` the runner creates no task branch and pushes nothing.
 - The runner delivers only the commit `attempt.commit` of the run. A branch moved by
-  hand, a run of an older runner without `commit`, or an attempt without the card
-  (a closed task: use `--accept-only` without `--base`) – `error`.
+  hand, or a run of an older runner without `commit` – `error`. Commits you add after
+  the missing step of `incomplete` go to the pull request after the delivery.
 - The branch of the attempt does not change; `/close` and `finish-merge` delete it as
   usual. `--base` with `--accept-only` takes only `attempt/<slug>-<n>` of the same
   task; any other branch is refused with exit code 2.
@@ -320,6 +342,7 @@ check runs the tests on every task; a rehearsal runs all of `run/checks/`.
 | ------------------- | ------------------------------------------------------------------ |
 | `finished`          | The task is done and the checks pass                               |
 | `check-failed`      | The agent finished, but a check fails                              |
+| `incomplete`        | The checks pass, but `/polish` or `/code-review` has no call       |
 | `accept-broken`     | The script fails a `[keep]` line or no `[new]` line before the run |
 | `accept-unreviewed` | The script has no `accept-ok` mark or changed after it             |
 | `stopped`           | The agent or you stopped the run                                   |
