@@ -96,6 +96,18 @@ Milestone: mvp"
 commit sigma2 "chore: close task sigma
 
 Closes-Task: sigma"
+# A slug that starts another slug is a different task: tau and tau-2 both show.
+commit tau "chore: close task tau
+
+Closes-Task: tau"
+commit tau2 "chore: close task tau-2
+
+Closes-Task: tau-2"
+# A repeated closing line with blanks and CRLF is the same task: upsilon shows once.
+commit upsilon1 "chore: close task upsilon
+
+Closes-Task: upsilon"
+commit upsilon2 "$(printf 'chore: close task upsilon again\n\nCloses-Task:  upsilon  \r\n')"
 
 # row <hash> <slugs> [<milestones>]: one line of the done output. Without a milestone
 # the line ends with a space, as workflow.sh done prints it.
@@ -103,6 +115,9 @@ row() { printf '%s 2026-12-01 %s %s\n' "$1" "$2" "${3:-}"; }
 
 # shellcheck disable=SC2154  # H_* are set by commit() through eval
 EXPECTED=$(
+    row "$H_upsilon2" upsilon
+    row "$H_tau2" tau-2
+    row "$H_tau" tau
     row "$H_sigma2" sigma
     row "$H_pi2" pi mvp
     row "$H_rhosigma" rho v2
@@ -130,6 +145,12 @@ cp "$ROOT/.claude/scripts/workflow.sh" "$TMP/empty/.claude/scripts/workflow.sh"
 git -C "$TMP/empty" commit -q --allow-empty -m "init"
 if [ -n "$(bash "$TMP/empty/.claude/scripts/workflow.sh" done)" ]; then
     echo "FAIL: workflow.sh done in a history without closed tasks" >&2
+    exit 1
+fi
+
+# Both layers ship the same workflow.sh.
+if ! cmp -s "$ROOT/.claude/scripts/workflow.sh" "$ROOT/template/.claude/scripts/workflow.sh"; then
+    echo "FAIL: .claude/scripts/workflow.sh and template/.claude/scripts/workflow.sh differ" >&2
     exit 1
 fi
 
