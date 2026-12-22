@@ -28,6 +28,16 @@ Preflight checks:
 - TODO: keys the run relies on;
 - empty: TODO – every outward-facing setting (chats, callbacks, mail, cache resets).
 
+## Production access
+
+What `/lead` uses to read production during an incident (`/lead`, «Incident on
+production»):
+
+- Production host and how to connect: TODO (SSH alias, user).
+- Read-only database role: TODO, or «none» – then every query on production needs the
+  owner's «yes».
+- Logs and the status of services: TODO (commands that read only).
+
 ## Production state (for rehearsals)
 
 The same state as code – `run/stand/prod.sh`. Both change together, after a rollout to

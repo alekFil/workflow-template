@@ -47,6 +47,7 @@ Tell the owner the chosen path in one sentence. The owner can change it.
    - A threshold of the acceptance (time, size, count) comes from the owner. When
      the request names none, propose a number in step 1 and write the answer into
      the card. Never set a threshold yourself.
+   - The card holds the estimate of the task, see «Size of the task».
 3. **Acceptance script.** Write `<TASKS_DIR>/<slug>.accept.sh` by the rules below.
    Run it on the current code: it must fail, and fail on the points the task is for.
 4. **Second opinion.** Start one fresh agent with the `Agent` tool:
@@ -56,7 +57,8 @@ Tell the owner the chosen path in one sentence. The owner can change it.
    - then it reads the script and names gaps: a missing check, a wrong check, a bad
      solution the script accepts.
 5. **Fix.** Verify each finding: confirmed or rejected, one sentence why. Fix the
-   script. Run it again on the current code: it must fail.
+   script. Run it again on the current code: it must fail. Compare the task with its
+   estimate: a task that grew more than twice stops here, see «Size of the task».
 
    Build a good solution in a temporary copy only when it takes a few lines and a few
    minutes; the script must pass on it. Otherwise skip it: a larger solution is the
@@ -107,7 +109,8 @@ Tell the owner the chosen path in one sentence. The owner can change it.
    apart: the project check is fast and runs on every task; the full `run/checks/`
    runs in a rehearsal before a rollout.
 10. **Report.** Status, the pull request link, the decisions of the agent, your
-    review, the kept checks, the use of the limits (`rate_limit`). Then:
+    review, the kept checks, the use of the limits (`rate_limit`), the version the
+    owner chose and the deferred cards, if the task grew. Then:
     - `MERGE_MODE=pr`: start `.claude/scripts/workflow.sh watch-merge <branch>
       <target>` in the background. On `MERGED` run the command from `next` and report.
     - `MERGE_MODE=local`: the command in `next` merges the branch. Run it only after
@@ -170,6 +173,22 @@ Limits count per task:
 A run lost by your own mistake (started before the second opinion) does not count;
 the report names it on a separate line. At the limit, set `waits:` on the card, say
 why the attempts failed, and propose: rewrite the card, split the task, or drop it.
+
+### Size of the task
+
+Before the second opinion, estimate the task and write the estimate into the card:
+the number of parts, the time of the runner, the number of merges the owner makes.
+
+The second opinion, a review or a split into parts may grow the task. If the estimate
+grows more than twice in any of the three numbers, stop before the run. Offer the
+owner a choice with the estimate of each version:
+
+- the full version: all the findings;
+- the minimal version: the request as the owner said it.
+
+The findings outside the chosen version become separate cards (`/task`). A security
+finding of level High or Medium is never deferred: its fix is part of any version.
+The card records the choice of the owner with its date.
 
 ## Batch
 
@@ -269,6 +288,26 @@ integration branch, and the task branches would need a rebase.
 
 A by hand task gets no acceptance script and no second opinion: the owner reads the
 result.
+
+## Incident on production
+
+A question of the owner about an error on production («what is happening?», a
+screenshot) permits reading only. It is not a task and not a permission to change or
+load production.
+
+1. Before the first command, tell the owner what you will read and where.
+2. Without a separate «yes»: logs, the status of containers and services, the version
+   of migrations, row counts, `EXPLAIN` without `ANALYZE`, database settings.
+3. Only after the owner's «yes»: a heavy query, a measurement under load, `EXPLAIN
+   ANALYZE` on a large table, any write, a restart of a service. By default a
+   measurement runs on a copy of the data or on synthetic data of the same volume.
+4. The content of customer data (names, titles, texts) never goes into the chat or the
+   report: only counts and identifiers.
+5. Connect with the production host and the read-only role from `.claude/stand.md`,
+   section «Production access». Do not use `sudo` or the owner role of the database.
+   If the file names no read-only role, tell the owner before the first command.
+6. The report of the incident lists every command run on production, in order.
+7. A fix is a task: a card and the runner path.
 
 ## Messages to the owner
 
