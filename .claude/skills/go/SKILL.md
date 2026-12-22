@@ -68,6 +68,11 @@ report which cards went without a discussion.
 4. **Implement.** Follow `.claude/skills/dev/SKILL.md` with two exceptions: the
    decision rule below replaces "stop and ask", and after implementation go on to
    step 5 instead of reporting. Write tests for new code.
+
+   While you work, after an edit run only the tests of the touched files, by the
+   command `CLAUDE.md` of the project names for it. If it names none, run the test
+   files of the touched module. The full test suite, the linters and the type checks
+   run in step 6, once before each commit.
 5. **Polish.** Call `/polish` with the `Skill` tool (`skill: polish`) on the task
    diff: the runner counts the step only by this call. Apply every finding you would
    recommend; skip the rest. No per-item confirmation.
