@@ -345,6 +345,12 @@ find_docs_site() {
     done
 }
 
+# path_within <path> <place>: the path is the place or lies inside it.
+path_within() {
+    case "$1" in "$2"|"$2"/*) return 0 ;; esac
+    return 1
+}
+
 # check_rel_path <variable> <path>: a path relative to the project root that stays
 # inside the project and away from .git and the workflow files; the error names the
 # variable.
@@ -366,9 +372,16 @@ check_rel_path() {
     done
     case "$p" in
         */) die "$var must not end with / (got: '$p'); nothing is changed." ;;
-        .git|.git/*|.claude|.claude/*|.context|.context/*|CLAUDE.md|WORKFLOW.md)
-            die "$var must not point into .git or the workflow files (got: '$p'); nothing is changed." ;;
+        .context) die "$var must not be .context itself (got: '$p'); nothing is changed." ;;
     esac
+    # .context/ may hold them, but not its workflow places: those of template/.context/
+    # and the generated status.md.
+    local own
+    for own in .git .claude CLAUDE.md WORKFLOW.md .context/tasks .context/notes \
+        .context/history .context/discussions .context/blueprint.md .context/status.md; do
+        path_within "$p" "$own" \
+            && die "$var must not point into $own, a place of git or the workflow (got: '$p'); nothing is changed."
+    done
     # An existing file on the way blocks the folders under it.
     dir=$(dirname "$p")
     while [ "$dir" != . ]; do
@@ -848,6 +861,18 @@ take_over() {
         [ -n "$UPSTREAM_REPO" ] || die "the contribution profile needs the upstream repository: set WT_UPSTREAM_REPO."
     fi
     settle_docs_paths
+    # An old path is deleted, and copy_docs brings back only the template index: the
+    # ADRs and the product file of the project would be lost.
+    local old place
+    for old in "${OLD_RELS[@]}"; do
+        for place in "$DECISIONS_DIR" "$PRODUCT_FILE"; do
+            [ "$place" = none ] && continue
+            path_within "$place" "$old" \
+                && die "$old holds $place, the place of ADRs or the product file; nothing is changed."
+            path_within "$old" "$place" \
+                && die "$old lies inside $place, the place of ADRs or the product file; nothing is changed."
+        done
+    done
 
     ask "Project name (default: ${WT_NAME:-$(basename "$PWD")}): " "${WT_NAME:-$(basename "$PWD")}"
     PROJECT_NAME="$REPLY_VAL"
