@@ -243,7 +243,8 @@ def steps():
             called["args"] = os.environ["FAKE_STEP_ARGS"]
         emit(type="assistant", message={"role": "assistant", "content": [
             {"type": "text", "text": f"/{name}"},
-            {"type": "tool_use", "id": f"toolu_{name}", "name": "Skill", "input": called},
+            {"type": "tool_use", "id": f"toolu_{name}",
+             "name": os.environ.get("FAKE_STEP_TOOL", "Skill"), "input": called},
         ]})
 
 
@@ -2185,6 +2186,14 @@ class RunnerTest(unittest.TestCase):
     def test_steps_with_args(self):
         self.make_repo()
         self.run_runner("", FAKE_STEP_ARGS="medium --fix")
+
+    def test_steps_kept_from_acceptance(self):
+        """Kept from the acceptance of runner-incomplete: a step counts only by the Skill
+        tool, never by another tool with the same input."""
+        self.make_repo()
+        result = self.run_runner("", "incomplete", FAKE_STEP_TOOL="Task")
+        self.assertIn("/polish, /code-review", result["reason"])
+        self.assertNotIn(BRANCH, self.remote_heads())
 
     def test_checks_fail_before_steps(self):
         self.make_repo()
