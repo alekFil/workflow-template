@@ -566,6 +566,47 @@ screens (`tmux capture-pane -p -t <project>`), leader transcripts and Runner res
 Stop a leader: check that no Runner of the project runs, type `/exit` in the session,
 then `tmux kill-session -t <project>`.
 
+### Handoff after compaction
+
+A long leader session loses details when Claude Code compacts its context: your
+decisions, merge request numbers, the state of a batch. The leader keeps them in the
+handoff file `.context/notes/handoff.md`. `.context/notes/` is not in git, so the file
+never goes into a merge request.
+
+After a compaction and after `/clear` the hook `.claude/scripts/session-handoff.py`
+gives the new context two things: the `Communication:` line of `CLAUDE.md` and the
+text of the handoff file, at most 10 000 characters. Without the handoff file the
+hook adds nothing. A new session (`startup`) and a resumed one (`resume`) do not get
+the file. The hook needs `python3`; without it the session starts as usual.
+
+The installer writes the hook into `.claude/settings.json` and sets the compaction
+threshold `"autoCompactWindow": 400000` (tokens): Claude Code compacts the context
+when it reaches 400 000 tokens. A fresh leader session starts at about 70 000 tokens,
+so a threshold of 100 000 compacts too often. To change the threshold, edit the
+value in `.claude/settings.json` of the project; `~/.claude/settings.json` sets it
+for all your projects, and the project file wins. If the project had its own
+`.claude/settings.json`, the installer kept its keys, added the hook and added
+`autoCompactWindow` only if it was missing.
+
+```json
+{
+  "autoCompactWindow": 400000,
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "compact|clear",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/scripts/session-handoff.py\"; [ -f \"$f\" ] && python3 \"$f\" || true"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
 ## Dev stand and rollout
 
 Claude does not run the stand or the production host itself. `/run-script` writes
