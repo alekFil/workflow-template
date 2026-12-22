@@ -2245,6 +2245,15 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(result["branch"], BRANCH)
         self.assertEqual(result["changed_tests"], [])
 
+    def test_kept_check_kept_from_acceptance(self):
+        """Kept from the acceptance of test-trust: a folder of KEPT_CHECKS protects its
+        files, not a folder whose name only starts the same."""
+        self.make_kept(kept="'tests/kept'")
+        self.add_files({"tests/kept2/test_other.py": "def test_other():\n    assert 3\n"})
+        files = [["append", "tests/kept2/test_other.py", "# more\n"]]
+        result = self.run_runner("", FAKE_FILES=json.dumps(files))
+        self.assertEqual(result["branch"], BRANCH)
+
     def test_no_kept_checks(self):
         for kept in (None, "''"):
             with self.subTest(kept=kept):
