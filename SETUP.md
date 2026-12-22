@@ -94,11 +94,14 @@ the defaults apply without a question.
 
 ### Install into an existing project
 
-The installer keeps the files the project already has: `CLAUDE.md`,
-`.claude/settings.json`, the files in `.context/`, the ADR folder and the product
-file; it adds only the missing ones. The template `CLAUDE.md` with your values goes to
+The installer keeps the files the project already has: `CLAUDE.md`, the files in
+`.context/`, the ADR folder and the product file; it adds only the missing ones. The
+template `CLAUDE.md` with your values goes to
 `.claude/workflow-template/CLAUDE.md.installed`: carry what you need into your
 `CLAUDE.md`. `WORKFLOW.md` and the template files in `.claude/` are written over.
+Your `.claude/settings.json` keeps its keys: the installer adds the handoff hook and
+`autoCompactWindow`, if the key is missing (`WORKFLOW.md`, "Handoff after
+compaction").
 
 ### Install another version
 
