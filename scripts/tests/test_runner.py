@@ -2384,7 +2384,11 @@ class RunnerTest(unittest.TestCase):
 
     def assert_attempt(self, result, number=1, diff=None):
         name = f"attempt/{SLUG}-{number}"
-        self.assertEqual(result["attempt"], {"branch": name, "diff": diff}, result["notes"])
+        self.assertEqual(
+            result["attempt"],
+            {"branch": name, "diff": diff, "commit": self.git("rev-parse", name)},
+            result["notes"],
+        )
         self.assertNotIn("attempt/", self.remote_heads())
         return name
 
@@ -2624,6 +2628,200 @@ class RunnerTest(unittest.TestCase):
         result = self.run_runner("partial", "accept-broken")
         self.assertIsNone(result["attempt"])
         self.assertEqual(self.attempts(), "")
+
+    # --- Delivery of an attempt (--accept-only --base attempt/<slug>-<n>) ---
+
+    def deliver_attempt(self, name, expect="finished", reason=None, **env):
+        result = self.accept_only_args(("--accept-only", "--base", name), expect, reason, **env)
+        self.assertEqual(result["from_attempt"], name)
+        return result
+
+    def accept_only_args(self, args, expect, reason, **env):
+        # A logged out claude: the delivery must not need the login.
+        result = self.run_runner("logged-out", expect, reason, args, **env)
+        self.assertEqual(result["mode"], "accept-only")
+        self.assertFalse((self.state / "started").exists(), "the agent was started")
+        return result
+
+    def make_attempt(self, accept="grep -q hell greeting.txt\n", **conf):
+        """A stopped run whose uncommitted work passes the script."""
+        self.make_repo(**conf)
+        self.write_accept(accept)
+        result = self.run_runner("partial", "stopped")
+        name = self.assert_attempt(result)
+        (self.state / "started").unlink()
+        return result, name
+
+    def test_deliver_the_attempt(self):
+        for branches, merge in (("trunk", "pr"), ("dev", "local")):
+            with self.subTest(merge=merge):
+                self.setUp()
+                self.make_repo(branches, merge)
+                if merge == "local":
+                    # The card with a milestone: the closing commit names it.
+                    (self.repo / CARD).write_text(
+                        CARD_TEXT.replace("priority: 1", "priority: 1\nmilestone: v2")
+                    )
+                    self.git("add", CARD)
+                    self.git("commit", "-q", "-m", "docs: milestone")
+                    self.git("push", "-q", "origin", self.target)
+                self.owner_hooks('pwd > "$FAKE_STATE/owner-hook"\n')
+                self.write_accept("grep -q hell greeting.txt\n")
+                first = self.run_runner("partial", "stopped")
+                name = self.assert_attempt(first)
+                (self.state / "started").unlink()
+                attempt = self.git("rev-parse", name)
+                tmpdir = self.use_tmpdir()
+                result = self.deliver_attempt(name)
+                self.assertEqual(list(tmpdir.glob("runner-*")), [])
+                self.assertEqual(result["base"], self.target)
+                self.assertEqual(result["base_commit"], first["base_commit"])
+                self.assertEqual(
+                    result["checks"],
+                    [
+                        {"name": "task", "before": 2, "after": 0, "failed": None},
+                        {"name": "project", "before": 0, "after": 0},
+                    ],
+                )
+                # The attempt stays as it is; the task branch closes it.
+                self.assertEqual(self.git("rev-parse", name), attempt)
+                self.assertEqual(self.git("rev-parse", f"{BRANCH}^"), attempt)
+                self.assertTrue(result["commits"][-1].endswith(f"chore: close task {SLUG}"))
+                body = self.git("log", "-1", "--format=%B|%an <%ae>", BRANCH)
+                trailers = f"Closes-Task: {SLUG}"
+                if merge == "local":
+                    trailers += "\nMilestone: v2"
+                self.assertEqual(
+                    body,
+                    f"chore: close task {SLUG}\n\n{trailers}\n|Owner <owner@example.com>",
+                )
+                self.assertNotIn(CARD, self.git("ls-tree", "-r", "--name-only", BRANCH))
+                self.assertEqual(
+                    Path((self.state / "owner-hook").read_text().strip()),
+                    self.result_dir(result) / "close",
+                )
+                self.assertFalse((self.state / "post-checkout").exists())
+                # The sandbox of the run of the attempt goes with the delivery.
+                self.assertFalse(Path(first["sandbox"], "work").exists())
+                self.assertFalse((self.repo / ACCEPT).exists())
+                if merge == "pr":
+                    gh = (self.state / "gh").read_text()
+                    self.assertIn(f"--base\n{self.target}\n--head\n{BRANCH}", gh)
+                    self.assertEqual(
+                        self.git("ls-remote", "origin", BRANCH).split()[0],
+                        self.git("rev-parse", BRANCH),
+                    )
+                else:
+                    self.assertEqual(self.git("ls-remote", "origin", BRANCH), "")
+                    # The attempt changes README.md: the owner's edit would block the merge.
+                    self.git("checkout", "--", "README.md")
+                    subprocess.run(
+                        ["bash", "-c", result["next"]], cwd=self.repo, env=self.env,
+                        check=True, capture_output=True,
+                    )
+                    self.assertEqual(self.git("show", f"{self.target}:greeting.txt"), "hell")
+                    self.assertEqual(self.git("branch", "--list", BRANCH), "")
+
+    def test_deliver_the_attempt_takes_the_base_of_its_run(self):
+        """main moves on after the attempt: the checks before take the old base."""
+        first, name = self.make_attempt()
+        (self.repo / "greeting.txt").write_text("hell\n")
+        self.git("add", "greeting.txt")
+        self.git("commit", "-q", "-m", "main moves on")
+        self.git("push", "-q", "origin", "main")
+        result = self.deliver_attempt(name)
+        self.assertEqual(result["base_commit"], first["base_commit"])
+        self.assertEqual(result["checks"][0]["before"], 2)
+
+    def test_deliver_the_attempt_untracked_card(self):
+        """The owner's copy of the card the run started with goes with the delivery."""
+        self.make_attempt(card="untracked")
+        self.assertTrue((self.repo / CARD).exists())
+        self.deliver_attempt(f"attempt/{SLUG}-1")
+        self.assertFalse((self.repo / CARD).exists())
+
+    def test_deliver_the_attempt_behind_the_integration_branch(self):
+        self.make_attempt(merge="local")
+        self.git("commit", "-q", "--allow-empty", "-m", "main moves on")
+        result = self.deliver_attempt(f"attempt/{SLUG}-1")
+        self.assertTrue(any("rebase the task branch" in note for note in result["notes"]))
+
+    def test_deliver_the_attempt_fails_the_checks(self):
+        first, name = self.make_attempt()
+        attempt = self.git("rev-parse", name)
+        self.write_accept(ACCEPT_TEXT)
+        result = self.deliver_attempt(name, "check-failed", "task")
+        self.assertEqual(self.git("branch", "--list", BRANCH), "")
+        self.assertNotIn(BRANCH, self.remote_heads())
+        self.assertFalse((self.state / "gh").exists())
+        self.assertEqual(self.git("rev-parse", name), attempt)
+        self.assertIsNone(result["attempt"])
+        self.assertTrue(Path(first["sandbox"], "work").is_dir())
+        self.assertTrue((self.repo / ACCEPT).exists())
+        # The fixed script then delivers the same attempt.
+        self.write_accept("grep -q hell greeting.txt\n")
+        self.deliver_attempt(name)
+
+    def test_deliver_the_attempt_refusals(self):
+        first, name = self.make_attempt()
+        attempt = self.git("rev-parse", name)
+        self.deliver_attempt(f"attempt/{SLUG}-9", "error", "no run")
+        # The owner adds a commit to the attempt.
+        moved = self.git("commit-tree", f"{name}^{{tree}}", "-p", name, "-m", "by hand")
+        self.git("update-ref", f"refs/heads/{name}", moved)
+        self.deliver_attempt(name, "error", "as it was saved")
+        self.git("update-ref", f"refs/heads/{name}", attempt)
+        # A hook of the owner refuses the closing commit.
+        self.owner_hooks("echo refused >&2\nexit 1\n")
+        result = self.deliver_attempt(name, "error", "closing commit")
+        self.assertIn("refused", (self.result_dir(result) / "close-commit.log").read_text())
+        self.assertEqual(self.git("branch", "--list", BRANCH), "")
+        self.git("config", "--unset", "core.hooksPath")
+        # An older runner did not record the commit of the attempt.
+        path = self.result_dir(first) / "result.json"
+        old = json.loads(path.read_text())
+        del old["attempt"]["commit"]
+        path.write_text(json.dumps(old))
+        self.deliver_attempt(name, "error", "older runner")
+        path.write_text(json.dumps(first))
+        self.deliver_attempt(name)
+        self.assertEqual(self.git("rev-parse", name), attempt)
+        (self.repo / ACCEPT).parent.mkdir(parents=True, exist_ok=True)
+        self.write_accept("grep -q hell greeting.txt\n")
+        self.deliver_attempt(name, "error", "has delivered")
+        # Not an attempt of this task: refused as before, code 2.
+        for base in (BASE, f"attempt/{SLUG}-more-1", f"attempt/{SLUG}-0", "attempt/other-1"):
+            with self.subTest(base=base):
+                process = self.start(args=("--accept-only", "--base", base))
+                out, err = process.communicate(timeout=30)
+                self.assertEqual(process.returncode, 2, err)
+                self.assertEqual(out, "")
+                self.assertIn("--accept-only", err)
+
+    def test_deliver_a_closed_attempt_is_refused(self):
+        """The attempt of a closed task has no card: plain --accept-only takes it."""
+        self.make_repo()
+        result = self.run_runner("wrong", "check-failed", "task")
+        name = self.assert_attempt(result)
+        (self.state / "started").unlink()
+        self.deliver_attempt(name, "error", "has no card")
+
+    def test_docker_deliver_the_attempt(self):
+        """The checks clone a copy without alternates; the commit runs in a container."""
+        self.make_repo(extra=DOCKER_CONF)
+        self.use_docker()
+        self.write_accept(
+            "set -e\ngrep -q hell greeting.txt\ngit cat-file -e HEAD^{tree}\n"
+            "test ! -e .git/objects/info/alternates\n"
+        )
+        result = self.run_runner("partial", "stopped")
+        name = self.assert_attempt(result)
+        (self.state / "started").unlink()
+        del self.env["CLAUDE_CODE_OAUTH_TOKEN"]
+        self.deliver_attempt(name)
+        commits = [a for a in self.containers().values() if "commit" in a]
+        self.assertEqual(len(commits), 2)
+        self.assert_no_containers()
 
     # --- Delivery ---
 
