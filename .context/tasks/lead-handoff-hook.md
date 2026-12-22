@@ -1,6 +1,6 @@
 ---
 title: "Передача лидера и хук SessionStart"
-status: next
+status: in-progress
 priority: 13
 created: 2026-12-21
 milestone: factory-remote
@@ -66,3 +66,86 @@ milestone: factory-remote
 ## Оценка
 
 1 часть, runner около 45 минут, слияние 1 (pull request пакета).
+
+## Plan
+
+### Context
+Хук `SessionStart` возвращает лидеру файл передачи после сжатия и после `/clear`.
+Установка шаблона пишет `.claude/settings.json` с хуком и порогом сжатия 400 000.
+Depends on: –
+
+### What to implement
+1. Скрипт `.claude/scripts/session-handoff.py` в обоих слоях, файлы одинаковые.
+   Скрипт читает JSON события из stdin и берет `source`. При `compact` и `clear`
+   скрипт читает `$CLAUDE_PROJECT_DIR/.context/notes/handoff.md`. Без переменной
+   скрипт берет `cwd` события, затем текущую папку. Контекст – строка `CLAUDE.md` с
+   `Communication:`, затем текст передачи. Контекст обрезан до 10 000 символов,
+   метка обрезки входит в лимит. Нет файла, пустой файл, другой `source`, ошибка
+   чтения – вывода нет. Код выхода всегда 0. Если `CLAUDE.md` нет или в нем нет
+   строки `Communication:`, контекст – только текст передачи.
+2. Корень репозитория получает `.claude/settings.json`: `autoCompactWindow` 400000
+   и хук `SessionStart` с `matcher` `compact|clear`. Команда хука –
+   `f="$CLAUDE_PROJECT_DIR/.claude/scripts/session-handoff.py"; [ -f "$f" ] &&
+   python3 "$f" || true`. После `uninstall.sh` скрипта нет, и хук в своем файле
+   проекта молча ничего не делает.
+3. `scripts/install.sh`, новая установка:
+   - нет `.claude/settings.json` – установка пишет файл из пункта 2, с
+     `attribution` при скрытии ассистента; файл идет в манифест строкой `installer`;
+   - файл есть – `python3` добавляет хук, если такой команды еще нет, и
+     `autoCompactWindow`, если ключа нет. Остальные ключи остаются. Запись идет через
+     временный файл и `mv`. Файл не идет в манифест. Нет `python3`, файл не JSON или
+     файл – симлинк: файл остается, установка печатает, что добавить вручную;
+   - сообщение «Kept if they exist» (`install.sh`) говорит, что установка добавляет
+     хук в `.claude/settings.json`;
+   - сообщение про `attribution` для своего файла остается, как раньше.
+4. Тест хука `scripts/tests/test_session_handoff.py`; тест входит в `RUNNER_CHECK`.
+5. Тесты установки: `install-agent.sh` (новый файл равен корневому
+   `.claude/settings.json`, файл с `attribution`, свой файл, свой
+   `autoCompactWindow`, свой файл не JSON), `install-update.sh` (строка `installer`
+   в манифесте без `attribution`, удаление `uninstall.sh`).
+6. `template/WORKFLOW.md`: раздел о файле передачи, хуке и пороге. `SETUP.md`:
+   установка в свой проект добавляет хук в `.claude/settings.json`.
+
+### Files
+Create:
+- .claude/scripts/session-handoff.py
+- template/.claude/scripts/session-handoff.py
+- .claude/settings.json
+- scripts/tests/test_session_handoff.py
+
+Edit:
+- scripts/install.sh – запись и слияние `.claude/settings.json`, сообщения
+- scripts/tests/install-agent.sh – случаи настроек
+- scripts/tests/install-update.sh – манифест без `attribution`
+- .claude/workflow.conf – тест хука в `RUNNER_CHECK`
+- template/WORKFLOW.md – раздел «Handoff after compaction»
+- SETUP.md – «Install into an existing project»
+- .context/tasks/hook-enforcement.md – находка о `template/.claude/settings.json`
+- .context/tasks/update-settings-hook.md – новая карточка: обновление и take-over
+
+### Constraints
+- `template/.claude/settings.json` не создавать: установка копирует `.claude/`
+  шаблона целиком и перезапишет файл проекта.
+- Режим обновления и `--take-over` в `install.sh` не трогать (карточка
+  `update-settings-hook`).
+- `/lead` не править.
+
+### Verification
+- `python3 scripts/tests/test_session_handoff.py` проходит.
+- `cmp .claude/scripts/session-handoff.py template/.claude/scripts/session-handoff.py`
+- `RUNNER_CHECK` из `.claude/workflow.conf` проходит.
+- Тест хука проверяет ключи корневого `.claude/settings.json`: `matcher`
+  `compact|clear`, команду, `autoCompactWindow` 400000.
+- `install-agent.sh` сравнивает файл новой установки с корневым файлом.
+
+### Changes along the way
+- `/check-plan`: 7 замечаний подтверждены, план исправлен: защита команды хука после
+  `uninstall.sh`, `SETUP.md`, проверка ключей настроек, take-over вне задачи, пути
+  ошибок слияния, карточка `update-settings-hook`, находка в `hook-enforcement`.
+
+## Находки
+
+- Карточки `update-settings-hook` нет, хотя карточка ссылается на нее. →
+  update-settings-hook
+- `hook-enforcement` п. 4 предлагает `template/.claude/settings.json`: установка
+  перезапишет файл проекта. → hook-enforcement
