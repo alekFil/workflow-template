@@ -354,13 +354,26 @@ expect_conf PRODUCT_FILE=PRODUCT.md
 [ -f "$REPO_DIR/PRODUCT.md" ] || fail "no product file"
 expect_missing docs
 
+# .context/ holds them too.
+new_repo docs-paths-context
+echo "code" > "$REPO_DIR/main.py"
+git_in add -A && git_in commit -qm "project"
+installer ok WT_DECISIONS_DIR=.context/decisions WT_PRODUCT_FILE=.context/product.md -- --yes
+expect_conf DECISIONS_DIR=.context/decisions
+expect_conf PRODUCT_FILE=.context/product.md
+[ -f "$REPO_DIR/.context/decisions/README.md" ] || fail "no ADR index in .context/decisions/"
+[ -f "$REPO_DIR/.context/product.md" ] || fail "no product file"
+expect_missing docs
+
 new_repo docs-bad-paths
 ln -s "$TMP" "$REPO_DIR/outside-link"
 echo "readme" > "$REPO_DIR/README.md"
 mkdir "$REPO_DIR/somedir"
 BEFORE=$(snapshot)
-for bad in /abs/adr ../adr a/../adr ./adr "a//b" .git/adr .claude/adr .context/adr CLAUDE.md "my adr" \
-    outside-link/adr README.md README.md/adr -rf adr/-x; do
+for bad in /abs/adr ../adr a/../adr ./adr "a//b" .git/adr .claude/adr CLAUDE.md "my adr" \
+    outside-link/adr README.md README.md/adr -rf adr/-x \
+    .context .context/tasks/adr .context/notes .context/history/adr .context/discussions \
+    .context/blueprint.md .context/status.md; do
     installer fail WT_DECISIONS_DIR="$bad" -- --yes
     expect_log "WT_DECISIONS_DIR"
 done
@@ -454,6 +467,30 @@ expect_log "feature/task is not changed"
 expect_file .context/status.md "old status"
 expect_log "Removed from git, kept on disk:"
 [ -z "$(git_in status --porcelain)" ] || fail "uncommitted changes"
+
+# ADRs and the product file in .context/ of a project with a site.
+old_site_workflow take-over-site-context
+installer ok WT_DECISIONS_DIR=.context/decisions WT_PRODUCT_FILE=.context/product.md -- --take-over --yes .claude/commands
+expect_conf DECISIONS_DIR=.context/decisions
+expect_conf PRODUCT_FILE=.context/product.md
+[ -f "$REPO_DIR/.context/decisions/README.md" ] || fail "no ADR index in .context/decisions/"
+[ -f "$REPO_DIR/.context/product.md" ] || fail "no product file"
+[ "$(ls "$REPO_DIR/docs")" = "index.md" ] || fail "the template went into the site docs/"
+[ -z "$(git_in status --porcelain)" ] || fail "uncommitted changes"
+
+# An old path that holds the place of ADRs or lies in it would delete the project
+# ADRs: refused before any change.
+old_site_workflow take-over-old-path-holds-adr
+mkdir -p "$REPO_DIR/.context/decisions"
+echo "own ADR" > "$REPO_DIR/.context/decisions/2026-01-01-own.md"
+git_in add -A && git_in commit -qm "own ADR"
+BEFORE=$(snapshot)
+installer fail WT_DECISIONS_DIR=.context/decisions WT_PRODUCT_FILE=PRODUCT.md -- --take-over --yes .context
+expect_log ".context holds .context/decisions"
+installer fail WT_DECISIONS_DIR=.context/decisions WT_PRODUCT_FILE=PRODUCT.md -- --take-over --yes .context/decisions/2026-01-01-own.md
+expect_log "lies inside .context/decisions"
+[ "$(snapshot)" = "$BEFORE" ] || fail "the directory changed"
+[ "$(head_branch)" = main ] || fail "not back on main"
 
 # The same take-over without --yes asks for the places.
 old_site_workflow take-over-site-questions
