@@ -142,7 +142,8 @@ Only confirmed changes, only in the place of step 1:
 - A card that starts or stops waiting gets or loses `waits` and `blocks` together.
 
 The direction of a milestone (two or three lines) lives in `PRODUCT_FILE`, section
-`## Milestones`. Only the owner edits that file: propose the text, do not write it.
+`## Milestones`. Only the owner decides that file: show the text and write it only
+after the owner's «yes» to it.
 
 ### 7. Write a discussion – only for a large grooming
 
@@ -165,7 +166,8 @@ commit, do not start `/next` – text suggestion only.
 ## Constraints
 
 - No plan, no ADR, no code – grooming changes the queue, not the decisions
-- Edits only in task cards and the discussion of step 7; `status.md` is left to
-  `/report`, `PRODUCT_FILE` to the owner
+- Edits only in task cards, the discussion of step 7 and, after the owner's «yes»
+  to the shown text, `## Milestones` of `PRODUCT_FILE`; `status.md` is left to
+  `/report`
 - Each change – confirmed individually
 - Slugs are never renamed or reused

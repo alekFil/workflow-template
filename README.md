@@ -126,9 +126,9 @@ staging. Both commands stay passive until the first `/run-script`.
 
 Shared text falls into three classes: collections with one file per entity (ADRs,
 task cards, retros), derived state that is only generated (`status.md`, the ADR
-index), and curated singletons the owner edits on purpose (`product.md`,
-`blueprint.md`, `CLAUDE.md`). ADR IDs are `YYYY-MM-DD-<slug>`, so parallel branches
-never collide. See `.claude/rules/artifacts.md`.
+index), and curated singletons changed on purpose with the owner's «yes»
+(`product.md`, `blueprint.md`, `CLAUDE.md`). ADR IDs are `YYYY-MM-DD-<slug>`, so
+parallel branches never collide. See `.claude/rules/artifacts.md`.
 
 ### ADRs are rare and the owner's
 

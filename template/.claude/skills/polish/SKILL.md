@@ -73,8 +73,8 @@ Warning: built-in `simplify` skill not available. Running rules only.
 Read every file in `.claude/rules/*.md`. Apply the rules that state a criterion
 for code or text in the scope: for example `text-conventions.md`,
 `markdown-conventions.md`, `no-dead-code.md`. Workflow rules (`branching.md`,
-`artifacts.md`, `skill-boundaries.md`, `adr-discipline.md`) describe the process,
-not a diff – skip them.
+`artifacts.md`, `skill-boundaries.md`, `adr-discipline.md`, `reporting.md`) describe
+the process, not a diff – skip them.
 
 Each rule file is prose: H1 title = rule name, body = free-form description of
 what to check. The only frontmatter is an optional `paths` list: when present, the
