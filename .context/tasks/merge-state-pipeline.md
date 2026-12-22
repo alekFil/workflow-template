@@ -1,7 +1,7 @@
 ---
 title: "Статус pipeline в workflow.sh merge-state"
 status: next
-priority: 39
+priority: 23
 created: 2026-12-22
 milestone: factory-remote
 ---

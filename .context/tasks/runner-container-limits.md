@@ -1,7 +1,7 @@
 ---
 title: "Runner: пределы ресурсов контейнеров прогона"
 status: next
-priority: 17
+priority: 18
 created: 2026-12-21
 milestone: factory-project
 ---

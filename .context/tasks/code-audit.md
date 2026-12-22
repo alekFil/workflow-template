@@ -1,7 +1,7 @@
 ---
 title: "Периодический аудит кода с картой рефакторинга"
 status: next
-priority: 27
+priority: 30
 created: 2026-12-19
 milestone: factory-remote
 ---

@@ -1,7 +1,7 @@
 ---
 title: "Приемка: вывод команды, а не код конвейера"
 status: next
-priority: 37
+priority: 12
 created: 2026-12-21
 milestone: factory-remote
 ---

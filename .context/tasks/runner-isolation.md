@@ -1,10 +1,9 @@
 ---
 title: "Runner: изоляция агента без Docker"
 status: next
-priority: 18
+priority: 33
 created: 2026-12-17
 milestone: factory-project
-depends: runner-docker
 ---
 
 # Runner: изоляция агента без Docker

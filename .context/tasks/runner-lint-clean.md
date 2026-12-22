@@ -1,7 +1,7 @@
 ---
 title: "Линтеры проекта не проверяют .claude/, runner.py чистый для ruff"
 status: next
-priority: 29
+priority: 34
 created: 2026-12-19
 milestone: factory-project
 ---

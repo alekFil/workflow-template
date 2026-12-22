@@ -1,7 +1,7 @@
 ---
 title: "Установка задает HOSTING для своего домена GitLab"
 status: next
-priority: 30
+priority: 40
 created: 2026-12-19
 milestone: template-base
 ---

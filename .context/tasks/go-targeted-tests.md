@@ -1,7 +1,7 @@
 ---
 title: "/go: во время работы только тесты затронутых файлов"
 status: next
-priority: 25
+priority: 13
 created: 2026-12-20
 milestone: factory-remote
 ---
