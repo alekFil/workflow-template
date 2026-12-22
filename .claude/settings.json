@@ -1,0 +1,16 @@
+{
+  "autoCompactWindow": 400000,
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "compact|clear",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/scripts/session-handoff.py\"; [ -f \"$f\" ] && python3 \"$f\" || true"
+          }
+        ]
+      }
+    ]
+  }
+}
