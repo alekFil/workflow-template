@@ -32,13 +32,17 @@
 - `.claude/rules/` – правила workflow и текста; плюс `no-placeholder-leaks.md`.
 - `.claude/skills/<name>/SKILL.md` – 20 скиллов, копии шаблонных; `organize` свой,
   `lead` отличается путем к `WORKFLOW.md`.
-- `.claude/scripts/workflow.sh`, `runner.py`, `.claude/runner/Dockerfile` – копии
-  шаблонных файлов.
+- `.claude/scripts/workflow.sh`, `runner.py`, `session-handoff.py`,
+  `.claude/runner/Dockerfile` – копии шаблонных файлов.
+- `.claude/settings.json` – хук `SessionStart` передачи лидера и
+  `"autoCompactWindow": 400000`.
 - `.context/blueprint.md` – этот файл; `.context/tasks/` – карточки задач;
   `.context/status.md` – генерируется `/report`, не в git.
 - `.context/history/retros/` – ретроспективы; `.context/notes/` – приватные заметки.
 - `scripts/install.sh`, `scripts/uninstall.sh` – установка и удаление.
-- `scripts/tests/` – тесты установщика и Runner.
+- `scripts/tests/` – тесты установщика, Runner и хука передачи. В
+  `.claude/workflow.conf` ключ `KEPT_CHECKS` пустой: сохраненные проверки лежат в
+  `test_runner.py` среди других тестов.
 
 ### 2.2 Шаблонный слой
 
@@ -49,8 +53,8 @@
 - `.claude/workflow.conf` – плейсхолдеры `{BRANCH_MODEL}`, `{MERGE_MODE}`; остальные
   ключи установщик переписывает по профилю. `LEAD=manual`, `RUNNER_ISOLATION=none`.
 - `.claude/rules/`: `artifacts`, `adr-discipline`, `branching`, `profiles`,
-  `skill-boundaries`, `text-conventions`, `markdown-conventions` (`paths:
-  **/*.md`), `technical-text-style`, пример `no-dead-code`.
+  `skill-boundaries`, `reporting`, `text-conventions`, `markdown-conventions`
+  (`paths: **/*.md`), `technical-text-style`, пример `no-dead-code`.
 - `.claude/skills/`: `architect`, `check-plan`, `next`, `task`, `record`, `dev`, `go`,
   `lead`, `polish` (с `rules-format.md`), `commit`, `close`, `report`, `sync`,
   `summary`, `retro`, `roadmap`, `organize`, `writing-style`, `run-script` (с
@@ -68,6 +72,16 @@
   внутреннюю сеть запуска. Выход наружу идет только через прокси запуска
   (`runner.py --proxy`): API Anthropic, PyPI, npm и хосты `RUNNER_ALLOW_HOSTS`.
   Режиму нужен Docker 26 или новее. `open` дает любую сеть.
+  Runner запускает скрипт приемки только с меткой `<slug>.accept.ok`
+  (`workflow.sh accept-ok`). Неуспешный прогон агента оставляет работу в ветке
+  `attempt/<slug>-<n>`. Статус `incomplete`: в логе нет вызова `Skill` с `polish`
+  или `code-review`. Статус `kept-check-changed`: ветка изменила файл из
+  `KEPT_CHECKS`. Поле `changed_tests` результата перечисляет удаленные тесты и
+  тесты с измененными `assert` и `expect`.
+- `.claude/scripts/session-handoff.py` – хук `SessionStart`. При `compact` и `clear`
+  хук дает сессии строку `Communication:` из `CLAUDE.md` и
+  `.context/notes/handoff.md`, всего не больше 10 000 символов. Режим `--settings`
+  добавляет хук и `autoCompactWindow` в `.claude/settings.json` для установщика.
 - `.claude/runner/Dockerfile` – образ Runner по умолчанию: bash, git, python3,
   `claude`. `runner.py` собирает его с тегом по содержимому каталога и пересобирает
   образ старше 7 дней. `RUNNER_IMAGE` задает готовый образ проекта.
@@ -89,6 +103,10 @@
 4. Devmeta: `code/` в `.gitignore`, `workflow.sh bootstrap` клонирует код, добавляет
    `upstream`, ставит хук против утечки.
 5. Модель `dev` в профиле `project`: создает ветку `dev` после первого коммита.
+7. `.claude/settings.json`: новый файл получает хук передачи,
+   `"autoCompactWindow": 400000` и `attribution`, если владелец скрыл ассистента.
+   В свой файл проекта установщик добавляет хук, а `autoCompactWindow` – только при
+   отсутствии ключа. Без `python3` файл не меняется.
 6. Место ADR и продукта: `WT_DECISIONS_DIR` и `WT_PRODUCT_FILE`, по умолчанию
    `docs/decisions` и `docs/product.md`. Если в проекте есть генератор сайта
    документации (`mkdocs.yml`, `zensical.toml` и другие), установщик спрашивает оба
@@ -116,7 +134,8 @@
 короткий путь: /go
 без участия владельца: /lead → карточка, *.accept.sh, второе мнение → «да» владельца
 → runner.py <slug> → клон → claude -p "/go <slug> --runner" (при docker – в контейнере)
-→ приемка в новом клоне (при docker – в контейнере без токена) → feature/<slug>
+→ KEPT_CHECKS, приемка в новом клоне (при docker – в контейнере без токена)
+→ вызовы /polish и /code-review в логе → feature/<slug>
 → pull request → разбор лидером
 ```
 
@@ -148,5 +167,7 @@ LEAD в workflow.conf → CLAUDE.md, lead
 Docker, ~/.config/workflow-runner/claude-token → runner.py (RUNNER_ISOLATION=docker)
 .claude/runner/Dockerfile → runner.py (образ без RUNNER_IMAGE)
 RUNNER_NETWORK, RUNNER_ALLOW_HOSTS, HTTPS_PROXY → прокси запуска в runner.py
-scripts/install.sh → template/, workflow.sh bootstrap
+scripts/install.sh → template/, workflow.sh bootstrap, session-handoff.py --settings
+.claude/settings.json → session-handoff.py → CLAUDE.md, .context/notes/handoff.md
+KEPT_CHECKS в workflow.conf базы → runner.py
 ```
