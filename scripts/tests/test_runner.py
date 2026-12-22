@@ -43,6 +43,19 @@ ACCEPT_TEXT = "grep -q hello greeting.txt\n"
 # A script with a mistake: it fails on the right greeting.
 WRONG_ACCEPT = "grep -q hullo greeting.txt\n"
 BASE = "feature/base"
+# Files of the owner for KEPT_CHECKS and changed_tests.
+KEPT_FILES = {
+    "tests/kept/test_greeting.py": "def test_greeting():\n    assert True\n",
+    "tests/kept/data.txt": "data\n",
+    "tests/helper.py": "VALUE = 1\n",
+    "spec/kept.sh": "exit 0\n",
+    "spec/kept.spec.ts": "expect(1).toBe(1)\n",
+    "src/app.test.js": "expect(1).toBe(1)\n",
+    "src/app.js": "expect = 1\n",
+    "test_unit.py": "def test_unit():\n    assert 1\n",
+    "tests/test_assert.py": "x = 1\n",
+    "lib/util_test.go": "func TestUtil() {}\n",
+}
 MARK = f".context/tasks/{SLUG}.accept.ok"
 # A script with check lines: the greeting must appear, the README must stay.
 MARKED_ACCEPT = """\
@@ -117,6 +130,7 @@ def work():
         git("add", ".gitattributes")
     if trap == "submodule":
         add_submodule()
+    change_files()
     git("add", "greeting.txt")
     if hide == "utf-7":
         # The same text in UTF-7 with the first letter encoded: not in the raw bytes.
@@ -125,6 +139,24 @@ def work():
         git("-c", "i18n.commitEncoding=UTF-7", "commit", "-q", "-m", message)
     else:
         git("commit", "-q", "-m", message)
+
+
+def change_files():
+    """FAKE_FILES: a JSON list of [action, path, value]: write, append, rm or mv."""
+    for action, path, value in json.loads(os.environ.get("FAKE_FILES", "[]")):
+        file = pathlib.Path(path)
+        if action == "write":
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(value)
+            git("add", path)
+        elif action == "append":
+            with open(file, "a") as out:
+                out.write(value)
+            git("add", path)
+        elif action == "rm":
+            git("rm", "-q", path)
+        elif action == "mv":
+            git("mv", path, value)
 
 
 def add_submodule():
@@ -2150,6 +2182,165 @@ class RunnerTest(unittest.TestCase):
         self.assertTrue(Path(result["sandbox"], "work").is_dir())
         self.assertTrue((self.repo / ACCEPT).exists())
         self.assertFalse((self.state / "gh").exists())
+
+    # --- Kept checks and changed tests ---
+
+    def add_files(self, files):
+        """Files of the owner in the integration branch, before the run."""
+        for path, text in files.items():
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / path).write_text(text)
+        self.git("add", *files)
+        self.git("commit", "-q", "-m", "test: files of the owner")
+        self.git("push", "-q", "origin", self.target)
+
+    def make_kept(self, merge="pr", kept="'./tests//kept/ spec/./kept.sh'"):
+        self.make_repo(merge=merge, extra=f"KEPT_CHECKS={kept}\n" if kept else "")
+        self.add_files(KEPT_FILES)
+
+    def assert_not_delivered(self, result):
+        """No task branch here or on origin, no pull request."""
+        self.assertIsNone(result["branch"])
+        self.assertIsNone(result["pull_request"])
+        self.assertEqual(self.git("branch", "--list", BRANCH), "")
+        self.assertNotIn(BRANCH, self.remote_heads())
+        self.assertFalse((self.state / "gh").exists())
+
+    def test_kept_check_changed(self):
+        """A changed, deleted or renamed kept check: no delivery, the work is an attempt."""
+        cases = (
+            (
+                "pr",
+                [
+                    ["append", "tests/kept/test_greeting.py", "# more\n"],
+                    ["rm", "spec/kept.sh", None],
+                    ["mv", "tests/kept/data.txt", "data.txt"],
+                ],
+                ["spec/kept.sh", "tests/kept/data.txt", "tests/kept/test_greeting.py"],
+            ),
+            ("local", [["append", "spec/kept.sh", "exit 1\n"]], ["spec/kept.sh"]),
+        )
+        for merge, changes, paths in cases:
+            with self.subTest(merge=merge):
+                self.setUp()
+                self.make_kept(merge)
+                result = self.run_runner(
+                    "", "kept-check-changed", ", ".join(paths), FAKE_FILES=json.dumps(changes)
+                )
+                self.assert_not_delivered(result)
+                # The checks after do not run on a changed specification.
+                self.assertEqual([check.get("after") for check in result["checks"]], [None, None])
+                name = self.assert_attempt(result)
+                tip = self.sandbox_tip(result["sandbox"], merge)
+                self.assertEqual(self.git("rev-parse", name), tip)
+                self.assertTrue((self.repo / ACCEPT).exists())
+
+    def test_kept_check_new_file_and_owner_commit(self):
+        """A new file under KEPT_CHECKS and a commit of the owner in the base before the
+        run do not stop the run."""
+        self.make_kept()
+        self.add_files({"tests/kept/test_greeting.py": "def test_greeting():\n    assert 1\n"})
+        files = [["write", "tests/kept/test_new.py", "assert True\n"]]
+        result = self.run_runner("", FAKE_FILES=json.dumps(files))
+        self.assertEqual(result["branch"], BRANCH)
+        self.assertEqual(result["changed_tests"], [])
+
+    def test_no_kept_checks(self):
+        for kept in (None, "''"):
+            with self.subTest(kept=kept):
+                self.setUp()
+                self.make_kept(kept=kept)
+                files = [["rm", "spec/kept.sh", None]]
+                self.run_runner("", FAKE_FILES=json.dumps(files))
+
+    def test_kept_check_takes_the_setting_of_the_base(self):
+        """The agent cannot switch the protection off in its branch."""
+        self.make_kept()
+        files = [
+            ["write", ".claude/workflow.conf",
+             (self.repo / ".claude/workflow.conf").read_text().replace("KEPT_CHECKS", "X")],
+            ["rm", "spec/kept.sh", None],
+        ]
+        self.run_runner("", "kept-check-changed", "spec/kept.sh", FAKE_FILES=json.dumps(files))
+
+    def test_kept_check_accept_only(self):
+        """--accept-only and the delivery of the attempt keep the rule."""
+        self.make_kept()
+        files = json.dumps([["append", "tests/kept/test_greeting.py", "# more\n"]])
+        first = self.run_runner("", "kept-check-changed", FAKE_FILES=files)
+        name = self.assert_attempt(first)
+        (self.state / "started").unlink()
+        result = self.accept_only("kept-check-changed", "tests/kept/test_greeting.py")
+        self.assertTrue(Path(result["sandbox"], "work").is_dir())
+        result = self.deliver_attempt(name, "kept-check-changed", "tests/kept/test_greeting.py")
+        self.assert_not_delivered(result)
+
+    def test_kept_checks_refusals(self):
+        self.make_kept(kept="'tests ../spec'")
+        result = self.assert_refused("KEPT_CHECKS: ../spec")
+        self.assertEqual(result["changed_tests"], [])
+
+    def test_kept_paths(self):
+        runner = load_runner()
+        self.assertEqual(
+            runner.Runner.kept_paths("./tests//kept/ spec/./kept.sh  a/b/../c"),
+            ["tests/kept", "spec/kept.sh", "a/c"],
+        )
+        self.assertEqual(runner.Runner.kept_paths(""), [])
+        for value in ("../tests", "/tests", "tests/../..", "./", ".", "a/.."):
+            with self.subTest(value=value), self.assertRaises(runner.RunError):
+                runner.Runner.kept_paths(value)
+
+    def test_changed_tests(self):
+        self.make_kept(kept=None)
+        files = [
+            # A changed assertion: listed.
+            ["write", "test_unit.py", "def test_unit():\n    assert 2\n"],
+            ["write", "src/app.test.js", "expect(1).toBe(2)\n"],
+            # A removed assertion in a test folder: listed.
+            ["write", "tests/kept/test_greeting.py", "def test_greeting():\n    pass\n"],
+            # A deleted test file, also by a rename: listed.
+            ["rm", "lib/util_test.go", None],
+            ["mv", "tests/helper.py", "helper.py"],
+            # A changed line without an assertion, only added lines, new files: not listed.
+            ["write", "tests/kept/data.txt", "other data\n"],
+            ["append", "spec/kept.spec.ts", "expect(2).toBe(2)\n"],
+            ["write", "tests/test_new.py", "assert False\n"],
+            ["write", "tests/test_assert.py", "x = 1\n"],
+            ["append", "tests/test_assert.py", "assert x\n"],
+            # Not a test file.
+            ["write", "src/app.js", "expect = 2\n"],
+        ]
+        result = self.run_runner("", FAKE_FILES=json.dumps(files))
+        self.assertEqual(
+            result["changed_tests"],
+            [
+                {"file": "lib/util_test.go", "change": "deleted"},
+                {"file": "src/app.test.js", "change": "assertions"},
+                {"file": "test_unit.py", "change": "assertions"},
+                {"file": "tests/helper.py", "change": "deleted"},
+                {"file": "tests/kept/test_greeting.py", "change": "assertions"},
+            ],
+        )
+
+    def test_changed_tests_of_a_failed_run(self):
+        self.make_kept(kept=None)
+        files = [["rm", "test_unit.py", None]]
+        result = self.run_runner("wrong", "check-failed", "task", FAKE_FILES=json.dumps(files))
+        self.assertEqual(result["changed_tests"], [{"file": "test_unit.py", "change": "deleted"}])
+
+    def test_is_test_file(self):
+        runner = load_runner()
+        for path in (
+            "test_a.py", "pkg/a_test.py", "a_test.go", "web/a.test.tsx", "a.spec.js",
+            "tests/data.json", "a/test/b/c.txt", "ui/__tests__/x.js",
+        ):
+            self.assertTrue(runner.is_test_file(path), path)
+        for path in (
+            "a.py", "test.py", "testing/a.py", "a_test.rs", "a.test", "tests", "atest_a.py",
+            "mytests/a.py",
+        ):
+            self.assertFalse(runner.is_test_file(path), path)
 
     # --- Steps of /go ---
 

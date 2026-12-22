@@ -42,6 +42,17 @@ pass and a step has no call, the status is incomplete: `reason` names the missin
 steps, nothing is delivered, the work is kept as an attempt and the sandbox stays.
 --accept-only does not look for the steps.
 
+KEPT_CHECKS in .claude/workflow.conf of the base commit lists the kept checks: paths
+relative to the repository, files or folders, separated by spaces; empty – no
+protection. If the task branch changes, deletes or renames a file of the base under
+KEPT_CHECKS, the status is kept-check-changed before the checks after: `reason` names
+the files, nothing is delivered, the work of the agent is kept as an attempt. New files
+there are allowed. The rule holds for --accept-only too. `changed_tests` of every
+result lists the test files of the base the branch deleted ("deleted") or where it
+removed or changed a line with `assert` or `expect` ("assertions"). A test file is
+test_*.py, *_test.py, *_test.go, *.test.<ext>, *.spec.<ext> or any file in a folder
+tests/, test/ or __tests__/.
+
 Settings in .claude/workflow.conf: RUNNER_CHECK (project check, a shell command),
 RUNNER_TIMEOUT (minutes, for the agent and for each check), RUNNER_ISOLATION (none or
 docker) and RUNNER_IMAGE (the image for docker; empty – the image the runner builds
@@ -81,6 +92,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import posixpath
 import re
 import shutil
 import signal
@@ -124,6 +136,7 @@ CONF_DEFAULTS = {
     "RUNNER_IMAGE": "",
     "RUNNER_NETWORK": "allowlist",
     "RUNNER_ALLOW_HOSTS": "",
+    "KEPT_CHECKS": "",
 }
 # Variables that move the run away from the owner's subscription login.
 FOREIGN_AUTH = (
@@ -195,6 +208,11 @@ COMMIT_PATTERN = r"[0-9a-f]{7,40}"
 STEPS = ("polish", "code-review")
 # A check line of the acceptance script: the result, the marker, the text.
 MARK_LINE = re.compile(r"(OK|FAIL) \[(new|keep)\] (.*)")
+# A test file by its name, or by a folder of its path; see find_changed_tests().
+TEST_NAME = re.compile(r"test_.*\.py|.*_test\.py|.*_test\.go|.+\.(test|spec)\.[^./]+")
+TEST_FOLDERS = ("tests", "test", "__tests__")
+# A removed or changed line with one of these words changes what a test checks.
+ASSERT_WORDS = ("assert", "expect")
 
 
 class RunError(Exception):
@@ -856,6 +874,8 @@ class Runner:
             "attempt": None,
             # --accept-only --base: the attempt the run delivers.
             "from_attempt": self.attempt_name,
+            # Test files of the base the branch deleted or whose assertions it changed.
+            "changed_tests": [],
         }
         cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
         # Two projects may share a directory name.
@@ -1265,6 +1285,7 @@ class Runner:
         for host in self.allow_hosts:
             if not re.fullmatch(HOST_PATTERN, host):
                 raise RunError(f"RUNNER_ALLOW_HOSTS: {host} is not a host name")
+        self.kept = self.kept_paths(self.conf["KEPT_CHECKS"])
         # The setting acts only on containers.
         self.allowlist = self.isolation == "docker" and self.network == "allowlist"
         if self.pull_request:
@@ -1272,6 +1293,18 @@ class Runner:
             self.hosting = run(command, ROOT, NETWORK_TIMEOUT).out.strip()
             if not self.hosting:
                 raise RunError("workflow.sh hosting gives no answer")
+
+    @staticmethod
+    def kept_paths(value):
+        """The paths of KEPT_CHECKS: files or folders relative to the repository."""
+        paths = []
+        for item in value.split():
+            # The form git prints: "./a//b/" is "a/b".
+            path = posixpath.normpath(item)
+            if path in (".", "..") or path.startswith(("/", "../")):
+                raise RunError(f"KEPT_CHECKS: {item} is not a path inside the repository")
+            paths.append(path)
+        return paths
 
     def set_source(self):
         """Where the result of /close appears in the sandbox."""
@@ -2064,6 +2097,49 @@ class Runner:
         if failed:
             raise RunError(f"failed checks: {', '.join(failed)}", "check-failed")
 
+    def tree_changes(self):
+        """[(status, path)] of the files of the base the task branch changed: M, D or T.
+        No renames: a renamed file is a deleted one. New files are left out."""
+        listed = self.git_local(
+            "diff", "--name-status", "-z", "--no-renames", "--diff-filter=MDT",
+            self.base, self.tip, cwd=self.inspection(),
+        )  # fmt: skip
+        fields = listed.split("\0")
+        return list(zip(fields[0::2], fields[1::2]))
+
+    def find_changed_tests(self, changes):
+        """changed_tests of the result: deleted test files and changed assertions."""
+        found = []
+        for status, path in changes:
+            if not is_test_file(path):
+                continue
+            if status == "D":
+                found.append({"file": path, "change": "deleted"})
+                continue
+            diff = self.git_local(
+                "diff", "-U0", "--no-ext-diff", "--no-textconv", "--no-color",
+                self.base, self.tip, "--", f":(literal){path}", cwd=self.inspection(),
+            )  # fmt: skip
+            # The lines after the first hunk header: the header names the files.
+            _, _, hunks = diff.partition("\n@@")
+            removed = [line for line in hunks.splitlines() if line.startswith("-")]
+            if any(word in line for line in removed for word in ASSERT_WORDS):
+                found.append({"file": path, "change": "assertions"})
+        return found
+
+    def check_kept(self, changes):
+        """The task branch leaves the files of KEPT_CHECKS in the base as they are."""
+        touched = [
+            path
+            for _, path in changes
+            if any(path == kept or path.startswith(f"{kept}/") for kept in self.kept)
+        ]
+        if touched:
+            raise RunError(
+                f"the task branch changes kept checks: {', '.join(touched)}",
+                "kept-check-changed",
+            )
+
     def check_steps(self):
         """The agent called every step of STEPS: /go skips none to save time."""
         missing = [f"/{step}" for step in STEPS if step not in self.steps]
@@ -2244,6 +2320,10 @@ class Runner:
             self.run_agent_in_sandbox()
         # Before the checks: their containers must not get the token either.
         self.check_secret()
+        # Before the checks too: a changed kept check makes their answer worthless.
+        changes = self.tree_changes()
+        self.result["changed_tests"] = self.find_changed_tests(changes)
+        self.check_kept(changes)
         self.accept_result()
         if not self.accept_only:
             self.check_steps()
@@ -2580,6 +2660,12 @@ class Runner:
         sys.stdout.reconfigure(encoding="utf-8")
         (self.run_dir / "result.json").write_text(text + "\n", encoding="utf-8")
         print(text)
+
+
+def is_test_file(path):
+    """A test file by its name or by a folder of its path."""
+    *folders, name = path.split("/")
+    return bool(TEST_NAME.fullmatch(name)) or any(folder in TEST_FOLDERS for folder in folders)
 
 
 def quote_path(path):
