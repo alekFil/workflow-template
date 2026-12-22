@@ -142,6 +142,14 @@ Edit:
 - `/check-plan`: 7 замечаний подтверждены, план исправлен: защита команды хука после
   `uninstall.sh`, `SETUP.md`, проверка ключей настроек, take-over вне задачи, пути
   ошибок слияния, карточка `update-settings-hook`, находка в `hook-enforcement`.
+- `/polish`: слияние настроек перенесено из `install.sh` в
+  `session-handoff.py --settings <path> [--hide-commits]`. Фрагмент настроек живет
+  в одном месте, тест сверяет с ним корневой `.claude/settings.json` и образец в
+  `template/WORKFLOW.md`. Карточка `update-settings-hook` вызывает тот же режим.
+- Хук в своем файле проекта ищется по пути скрипта, а не по строке команды.
+- `/code-review`: файл настроек с JSON `null` установка не трогает.
+- Без `python3` новая установка пишет только `attribution`, как раньше, и печатает,
+  что хук нужно добавить вручную.
 
 ## Находки
 
@@ -149,3 +157,5 @@ Edit:
   update-settings-hook
 - `hook-enforcement` п. 4 предлагает `template/.claude/settings.json`: установка
   перезапишет файл проекта. → hook-enforcement
+- `/code-review`: после `uninstall.sh` свой файл проекта сохраняет хук и
+  `autoCompactWindow` 400 000. → update-settings-hook
