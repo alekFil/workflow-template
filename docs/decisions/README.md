@@ -8,6 +8,8 @@ One file per decision: `YYYY-MM-DD-<slug>.md`. New decisions – `/record`.
 
 | Date | Decision | Former number |
 | --- | --- | --- |
+| 2026-12-22 | [Ветка обновления workflow начинается от ветки интеграции](2026-12-22-update-branch-from-integration.md) | – |
+| 2026-12-22 | [Место ADR и продукта задается явно, если docs/ занят сайтом](2026-12-22-adr-place-next-to-docs-site.md) | – |
 | 2026-12-17 | [Агент в контейнере входит по токену claude setup-token](2026-12-17-runner-setup-token.md) | – |
 | 2026-12-17 | [Runner изолирует агента в контейнере Docker](2026-12-17-runner-docker-isolation.md) | – |
 | 2026-12-16 | [Сессия запускает Runner только по явной просьбе владельца](2026-12-16-session-starts-runner-on-request.md) | – |
