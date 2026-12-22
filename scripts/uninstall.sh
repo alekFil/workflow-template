@@ -33,7 +33,10 @@ for key in DECISIONS_DIR PRODUCT_FILE; do
     if [ -z "$value" ]; then
         [ "$key" = DECISIONS_DIR ] && value=docs/decisions || value=docs/product.md
     fi
-    [ "$value" != none ] && [ -e "$value" ] && DOC_PATHS+=("$value")
+    # find -path below matches the plain relative form only.
+    value=${value#./}
+    while [ "$value" != "${value%/}" ]; do value=${value%/}; done
+    [ -n "$value" ] && [ "$value" != none ] && [ -e "$value" ] && DOC_PATHS+=("$value")
 done
 
 # With the install manifest only the files the template installed leave .claude/;
@@ -58,11 +61,25 @@ if [ -f "$MANIFEST" ]; then
 else
     [ -d ".claude" ] && TO_DELETE+=(".claude/")
 fi
-[ -d ".context" ]    && TO_DELETE+=(".context/")
+# ADRs or the product file inside .context/ stay: .context/ goes around them.
+CONTEXT_KEEP=()
+for value in "${DOC_PATHS[@]}"; do
+    case "$value" in .context/*) CONTEXT_KEEP+=("$value") ;; esac
+done
+# Without workflow.conf the places are unknown: a .context/ with none of the workflow
+# places is what an earlier run kept around the project documents, and it stays.
+CONTEXT_OWN=false
+for own in tasks notes history discussions blueprint.md status.md; do
+    [ -e ".context/$own" ] && CONTEXT_OWN=true
+done
+if [ -d ".context" ] && [ ${#CONTEXT_KEEP[@]} -eq 0 ] \
+    && { [ -f .claude/workflow.conf ] || [ "$CONTEXT_OWN" = true ]; }; then
+    TO_DELETE+=(".context/")
+fi
 [ -f "CLAUDE.md" ]   && TO_DELETE+=("CLAUDE.md")
 [ -f "WORKFLOW.md" ] && TO_DELETE+=("WORKFLOW.md")
 
-if [ ${#TO_DELETE[@]} -eq 0 ] && [ ${#TEMPLATE_FILES[@]} -eq 0 ]; then
+if [ ${#TO_DELETE[@]} -eq 0 ] && [ ${#TEMPLATE_FILES[@]} -eq 0 ] && [ ${#CONTEXT_KEEP[@]} -eq 0 ]; then
     echo "No assistant files found – nothing to remove."
     exit 0
 fi
@@ -76,6 +93,7 @@ for item in "${TO_DELETE[@]}"; do
     echo "  $item"
 done
 [ ${#TEMPLATE_FILES[@]} -gt 0 ] && echo "  ${#TEMPLATE_FILES[@]} template files in .claude/ (from the install manifest)"
+[ ${#CONTEXT_KEEP[@]} -gt 0 ] && echo "  .context/ except the project documents: ${CONTEXT_KEEP[*]}"
 [ -f ".gitignore" ] && echo ""
 [ -f ".gitignore" ] && echo "The # workflow-template block will be removed from .gitignore."
 [ -f ".git/info/exclude" ] && echo "The # workflow-template block will be removed from .git/info/exclude."
@@ -88,6 +106,19 @@ if [[ "$CONFIRM" != "y" && "$CONFIRM" != "Y" ]]; then
 fi
 
 echo ""
+
+# .context/ around the kept documents, before workflow.conf goes: an interrupted run
+# still knows the places on the next run. Nothing leaves the project.
+if [ ${#CONTEXT_KEEP[@]} -gt 0 ]; then
+    KEEP_ARGS=()
+    for value in "${CONTEXT_KEEP[@]}"; do
+        KEEP_ARGS+=(! -path "$value" ! -path "$value/*")
+    done
+    # Files first; then the folders this left empty, except the kept ones. Folders on
+    # the way to a kept path are not empty.
+    find .context -mindepth 1 ! -type d "${KEEP_ARGS[@]}" -delete
+    find .context -mindepth 1 -depth -type d -empty "${KEEP_ARGS[@]}" -delete
+fi
 
 # Remove files and directories
 for item in "${TEMPLATE_FILES[@]}" "${TO_DELETE[@]}"; do
