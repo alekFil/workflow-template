@@ -89,9 +89,19 @@
 4. Devmeta: `code/` в `.gitignore`, `workflow.sh bootstrap` клонирует код, добавляет
    `upstream`, ставит хук против утечки.
 5. Модель `dev` в профиле `project`: создает ветку `dev` после первого коммита.
+6. Место ADR и продукта: `WT_DECISIONS_DIR` и `WT_PRODUCT_FILE`, по умолчанию
+   `docs/decisions` и `docs/product.md`. Если в проекте есть генератор сайта
+   документации (`mkdocs.yml`, `zensical.toml` и другие), установщик спрашивает оба
+   пути. С `--yes` установщик останавливается до любого изменения.
+
+Обновление по манифесту и `--take-over` создают `feature/workflow-update-<дата>` от
+ветки интеграции: `main`, `dev` в модели `dev`, `origin/<ветка>` при
+`MERGE_MODE=pr`. Установщик переходит на основу и читает старый workflow там. Ветка
+задачи остается без изменений. При ошибке установщик возвращает исходную ветку.
+`--take-over` убирает `.context/status.md` из индекса git.
 
 `scripts/uninstall.sh` удаляет `.claude/`, `.context/`, `CLAUDE.md`, `WORKFLOW.md`
-и блоки шаблона в `.gitignore` и `.git/info/exclude`. `docs/` сохраняет.
+и блоки шаблона в `.gitignore` и `.git/info/exclude`. ADR и продукт сохраняет.
 
 ## 3. Потоки использования
 

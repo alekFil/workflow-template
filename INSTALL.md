@@ -33,9 +33,24 @@ branch model and the merge mode. Each answer is a variable of the command below.
 | `WT_HIDE_FILES` | `y`: hide the workflow files from git (`project` only) | `n` |
 | `WT_HIDE_COMMITS` | `y`: no assistant attribution in commits | `n` |
 | `WT_COMMIT` | `y`: commit the installation | `n` |
+| `WT_DECISIONS_DIR` | folder of ADRs, relative to the project root | `docs/decisions` |
+| `WT_PRODUCT_FILE` | product file, relative to the project root | `docs/product.md` |
+
+Look for a documentation site generator in the project: `mkdocs.yml`,
+`zensical.toml`, `docusaurus.config.*`, `book.toml`, `docs/conf.py`, `.vitepress/`,
+`hugo.toml`, `_config.yml`, `antora-playbook.yml`, `.readthedocs.yaml`. If one is
+there, files in `docs/` may go on the site: ask the user where ADRs and the product
+file go, and pass both variables. With a site and without them, `install.sh --yes`
+stops. A `docs/` folder without a generator is not a site: do not ask.
+`contribution` has no ADRs and no product file; `own-oss` keeps ADRs in `code/` and
+takes only `WT_PRODUCT_FILE`.
 
 Scenario 3 keeps the values of `.claude/workflow.conf`; ask only for the keys it
-lacks. Also ask which old skills and commands are the project's own: they stay.
+lacks. Find the old files in the table of section 5 and propose their replacements
+to the user; ask only about old files that the table does not name.
+
+Scenario 3 and an update need a clean working tree. Before the installation ask the
+user to finish or commit the current work.
 
 ## 3. Install
 
@@ -56,8 +71,11 @@ curl -fsSL https://raw.githubusercontent.com/alekFil/workflow-template/main/scri
   | WT_NAME=my-project bash -s -- --take-over --yes .claude/commands .claude/skills/meta
 ```
 
-The installer needs a clean working tree for `--take-over` and commits on
-`feature/workflow-update-<date>`. A wrong value stops it before any change; the
+The installer needs a clean working tree for `--take-over`. It creates
+`feature/workflow-update-<date>` from the integration branch: `main`, or `dev` in
+the `dev` branch model; `origin/<branch>` with `MERGE_MODE=pr`. It reads the old
+workflow as the integration branch has it, and a task branch it started on is not
+changed. The report names the base. A wrong value stops it before any change; the
 error names the variable.
 
 ## 4. After the installation
@@ -80,9 +98,50 @@ Scenario 3 – the template files replaced the project's copies on the update br
 1. Show the user the commit of the update branch.
 2. Move the facts about a dev stand or a production host from the old files into
    `.claude/stand.md`; its skeleton is `.claude/skills/run-script/skeleton/stand.md`.
-3. Turn `.context/decisions.md` into ADRs in `docs/decisions/`, one file each
-   (`.claude/rules/adr-discipline.md`); turn `.context/to-do.md` into task cards
-   (`.claude/rules/artifacts.md`). Delete the old files after the user agrees.
-4. Compare `CLAUDE.md` with `.claude/workflow-template/CLAUDE.md.installed` as in
+3. Turn `.context/decisions.md` into ADRs in `DECISIONS_DIR` of
+   `.claude/workflow.conf`, one file each (`.claude/rules/adr-discipline.md`); turn
+   `.context/to-do.md` into task cards (`.claude/rules/artifacts.md`). Delete the old
+   files after the user agrees.
+4. Carry the project's own behavior of the old files by the table of section 5.
+5. Compare `CLAUDE.md` with `.claude/workflow-template/CLAUDE.md.installed` as in
    scenario 2.
-5. Commit on the update branch; the user merges it as any task branch.
+6. Commit on the update branch; the user merges it as any task branch.
+
+## 5. Files of the older workflow
+
+The workflow before the 2026-11 redesign (tag `v1`) has other files. The template
+file replaces each one. The project's own behavior from an old file goes to
+`.claude/rules/project-workflow.md` (workflow) or to its own file in
+`.claude/rules/` (product, code, text). The template does not ship these files,
+and an update does not touch them.
+
+| `v1` file | Replacement in the template | Where the project's own goes |
+| --- | --- | --- |
+| `.claude/index.md` | `WORKFLOW.md` | `CLAUDE.md` |
+| `.claude/commands/<name>.md` | `.claude/skills/<name>/SKILL.md` | `.claude/rules/project-workflow.md` |
+| `.claude/commands/close.md`, `.claude/skills/meta/cc-close-task.md` | `.claude/skills/close/`; GitHub and GitLab: `MERGE_MODE=pr`, `HOSTING` | `.claude/rules/project-workflow.md` |
+| `.claude/commands/go.md` | `.claude/skills/go/`: plan in the card, `/check-plan`, `/code-review` | `.claude/rules/project-workflow.md` |
+| `.claude/commands/summary.md` | `.claude/skills/summary/`: `/report` → `/sync` → `/commit` → `/close` | `.claude/rules/project-workflow.md` |
+| `.claude/skills/meta/cc-commit.md` | `.claude/skills/commit/` | `.claude/rules/project-workflow.md` |
+| `.claude/skills/meta/cc-architect-sync.md` | `.claude/skills/sync/` | `.claude/rules/project-workflow.md` |
+| `.claude/skills/meta/cc-code-polish.md` | `.claude/skills/polish/` | `.claude/rules/project-workflow.md` |
+| `.claude/skills/meta/cc-retrospective.md` | `.claude/skills/retro/` | `.claude/rules/project-workflow.md` |
+| `.claude/skills/meta/cc-status-report.md` | `.claude/skills/report/` | `.claude/rules/project-workflow.md` |
+| `.claude/technical-text-style.md` | `.claude/rules/technical-text-style.md` | its own file in `.claude/rules/` |
+| `.claude/writing-style.md` | `.claude/skills/writing-style/` | its own file in `.claude/rules/` |
+| `.claude/skills/project/rules/dash-conventions.md` | `.claude/rules/text-conventions.md` | its own file in `.claude/rules/` |
+| `.claude/skills/project/rules/markdown-conventions.md` | `.claude/rules/markdown-conventions.md` | its own file in `.claude/rules/` |
+| `.claude/skills/project/rules/no-dead-code.md` | `.claude/rules/no-dead-code.md` | its own file in `.claude/rules/` |
+| `.claude/skills/project/rules/<other>.md` | – | `.claude/rules/<other>.md` |
+| `.context/plan.md` | `## Plan` of the task card | – |
+| `.context/to-do.md` | task cards `.context/tasks/<slug>.md` | – |
+| `.context/decisions.md` | ADR files in `DECISIONS_DIR` | – |
+| `.context/status.md` | generated by `/report`, not in git | – |
+| `.context/history/done.md` | `.claude/scripts/workflow.sh done` | – |
+
+The installer removes `.context/status.md` from git; the file stays on disk.
+
+`.context/history/done.md` stays in the project as the archive of the tasks closed
+before the installation. Do not rewrite it. `workflow.sh done` shows only the tasks
+closed after the installation: it reads the `Closes-Task:` trailer, and the old
+commits do not have it.
