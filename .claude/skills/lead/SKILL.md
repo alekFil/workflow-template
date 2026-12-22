@@ -120,9 +120,18 @@ limits» below.
 The runner keeps the work of a failed agent run itself: `attempt` of the result names
 the local branch `attempt/<slug>-<n>` and the file `attempt.diff`, if a hook of the
 owner refused the commit. Name them to the owner. Write what the attempt found into
-the card. Decide with the owner where the repeat starts: from the attempt
-(`runner.py <slug> --base attempt/<slug>-<n>`) or from scratch. Never commit in the
-sandbox of the runner and never bypass hooks.
+the card. Decide with the owner which of three paths goes next:
+
+- the attempt passes the acceptance (read the diff of the attempt against the
+  script): deliver it without the agent,
+  `runner.py <slug> --accept-only --base attempt/<slug>-<n>`. The runner commits the
+  closing commit itself. The run counts as an `--accept-only` run in «Run limits»;
+- the attempt needs more work: a run of the agent from it,
+  `runner.py <slug> --base attempt/<slug>-<n>`;
+- from scratch: a run of the agent from the integration branch.
+
+Never commit in the sandbox of the runner or on the branch of the attempt, and never
+bypass hooks: the runner delivers only the attempt as it saved it.
 
 ### After `check-failed`
 
@@ -164,8 +173,8 @@ Limits count per task:
 - runs of the agent: 2 without a new «yes» of the owner – the first and one repeat
   for a real defect of the code, the card names what was wrong; the third needs the
   owner's «yes»;
-- `--accept-only` runs: 3 without a new «yes», each after the second opinion on its
-  fix; the fourth needs the owner's «yes».
+- `--accept-only` runs, with or without `--base attempt/...`: 3 without a new «yes»,
+  each after the second opinion on its fix; the fourth needs the owner's «yes».
 
 A run lost by your own mistake (started before the second opinion) does not count;
 the report names it on a separate line. At the limit, set `waits:` on the card, say
