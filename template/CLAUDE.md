@@ -108,6 +108,7 @@ update` replaces them. Changes of the workflow for this project go into
 {| --- | --- |}
 {| `uv sync` | Install dependencies |}
 {| `uv run pytest` | Run tests |}
+{| `uv run pytest <path>` | Run the tests of the touched files |}
 
 {Example for Python/uv with `requirements.txt` only:}
 {| `uv venv` | Create `.venv` |}
@@ -118,6 +119,7 @@ update` replaces them. Changes of the workflow for this project go into
 {Example for Node:}
 {| `npm install` | Install dependencies |}
 {| `npm test` | Run tests |}
+{| `npx vitest related <files>` | Run the tests of the touched files |}
 
 ## Code conventions
 
