@@ -233,8 +233,8 @@ python3 .claude/scripts/runner.py <slug> --accept-only
 - The checks before run on the base of that run of the agent, not on the current
   integration branch: the commit `base_commit` of its `result.json`. A script that
   passes there is refused, as in a normal run. `base` names the same base; `--base`
-  is not accepted with `--accept-only`. A run without `base_commit` (an older runner)
-  needs a new run of the agent.
+  takes only an attempt of the task, see «Deliver the attempt» below. A run without
+  `base_commit` (an older runner) needs a new run of the agent.
 - The checks after run on the last commit of the task branch. The runner adds no
   commits and does not start or log in `claude`.
 - When the checks pass, the delivery is the same as in a normal run. The copy of the
@@ -265,8 +265,9 @@ A run of the agent that delivers nothing keeps the work of the agent in a local 
 - If a hook refuses the commit, the runner writes the uncommitted work to
   `attempt.diff` next to `result.json`. The branch then holds only the commits of the
   agent. The runner never commits past a hook.
-- `attempt` in the result: `null` or `{"branch": ..., "diff": ...}`, each `null`
-  when it is missing.
+- `attempt` in the result: `null` or `{"branch": ..., "diff": ..., "commit": ...}`,
+  each `null` when it is missing. `commit` is the commit of the branch as the run
+  saved it.
 
 Go on from the attempt with `--base`:
 
@@ -278,6 +279,37 @@ The checks before the run take the attempt as the base. If no `[new]` line fails
 there, the run stops with `accept-broken` before the agent: start from scratch then.
 After `check-failed` with a wrong script, use `--accept-only`: the attempt repeats the
 branch of the sandbox.
+
+### Deliver the attempt
+
+The work of the attempt may already pass the acceptance: the run stopped on the time
+limit before `/close`. Deliver the attempt without the agent:
+
+```bash
+python3 .claude/scripts/runner.py <slug> --accept-only --base attempt/<slug>-1
+```
+
+- The runner does not start or log in `claude`.
+- The checks before run on `base_commit` of the run that saved the attempt, also
+  after the integration branch moved on. `base` of the result names the base of that
+  run, `from_attempt` names the attempt.
+  With `MERGE_MODE=local` and a moved integration branch, a note in `notes` asks to
+  rebase the task branch before the command of `next`.
+- The runner commits `chore: close task <slug>` on top of the attempt: it deletes the
+  card and adds the trailer `Closes-Task: <slug>`, and `Milestone: <value>` if the
+  card has `milestone`. The commit runs your hooks, as the commit of the attempt
+  does. The author is your git identity. A refused commit – `error`.
+- The checks after run on the closing commit. When they pass, the delivery is the
+  same as in a normal run, `--no-pr` too. The sandbox of the run of the attempt is
+  removed.
+- On `check-failed` the runner creates no task branch and pushes nothing.
+- The runner delivers only the commit `attempt.commit` of the run. A branch moved by
+  hand, a run of an older runner without `commit`, or an attempt without the card
+  (a closed task: use `--accept-only` without `--base`) – `error`.
+- The branch of the attempt does not change; `/close` and `finish-merge` delete it as
+  usual. `--base` with `--accept-only` takes only `attempt/<slug>-<n>` of the same
+  task; any other branch is refused with exit code 2.
+- `mode` in the result is `accept-only`.
 
 The acceptance outlives the task. After the review `/lead` turns the checks of
 `accept.sh` into tests of the project, or into files of `run/checks/` for behaviour
