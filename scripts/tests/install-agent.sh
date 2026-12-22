@@ -16,7 +16,7 @@ export GIT_CEILING_DIRECTORIES="$TMP"
 # The test sets every WT_* variable it needs itself.
 unset WT_PROFILE WT_NAME WT_REMOTE WT_CODE_REPO WT_UPSTREAM_REPO WT_UPSTREAM_BRANCH \
     WT_COMM_LANG WT_CONTEXT_LANG WT_CODE_LANG WT_HIDE_FILES WT_HIDE_COMMITS WT_COMMIT \
-    WT_BRANCH_MODEL WT_MERGE_MODE WT_REF
+    WT_BRANCH_MODEL WT_MERGE_MODE WT_REF WT_DECISIONS_DIR WT_PRODUCT_FILE
 TODAY=$(date +%Y-%m-%d)
 UPDATE_BRANCH="feature/workflow-update-$TODAY"
 
@@ -342,6 +342,129 @@ git_in checkout -q main && git_in merge -q --ff-only "$UPDATE_BRANCH" && git_in 
 installer ok WT_SOURCE="$NEW" -- --yes
 grep -q "New template line." "$REPO_DIR/.claude/skills/close/SKILL.md" || fail "the changed skill is not replaced"
 expect_file .claude/skills/own/SKILL.md "own skill"
+
+# --- The place of ADRs and the product file ---
+new_repo docs-paths
+echo "code" > "$REPO_DIR/main.py"
+git_in add -A && git_in commit -qm "project"
+installer ok WT_DECISIONS_DIR=adr/ WT_PRODUCT_FILE=PRODUCT.md -- --yes
+expect_conf DECISIONS_DIR=adr
+expect_conf PRODUCT_FILE=PRODUCT.md
+[ -f "$REPO_DIR/adr/README.md" ] || fail "no ADR index in adr/"
+[ -f "$REPO_DIR/PRODUCT.md" ] || fail "no product file"
+expect_missing docs
+
+new_repo docs-bad-paths
+ln -s "$TMP" "$REPO_DIR/outside-link"
+echo "readme" > "$REPO_DIR/README.md"
+mkdir "$REPO_DIR/somedir"
+BEFORE=$(snapshot)
+for bad in /abs/adr ../adr a/../adr ./adr "a//b" .git/adr .claude/adr .context/adr CLAUDE.md "my adr" \
+    outside-link/adr README.md README.md/adr -rf adr/-x; do
+    installer fail WT_DECISIONS_DIR="$bad" -- --yes
+    expect_log "WT_DECISIONS_DIR"
+done
+for bad in /tmp/product.md somedir -rf; do
+    installer fail WT_PRODUCT_FILE="$bad" -- --yes
+    expect_log "WT_PRODUCT_FILE"
+done
+installer fail WT_DECISIONS_DIR=adr WT_PRODUCT_FILE=adr/product.md -- --yes
+expect_log "WT_PRODUCT_FILE"
+installer fail WT_DECISIONS_DIR=adr WT_PRODUCT_FILE=adr -- --yes
+expect_log "WT_PRODUCT_FILE"
+installer fail WT_DECISIONS_DIR=product/adr WT_PRODUCT_FILE=product -- --yes
+expect_log "WT_DECISIONS_DIR"
+[ "$(snapshot)" = "$BEFORE" ] || fail "the directory changed"
+
+# A documentation site: with --yes the installer stops until both places are set.
+new_repo docs-site
+mkdir -p "$REPO_DIR/docs"
+echo "site" > "$REPO_DIR/zensical.toml"
+echo "# Home" > "$REPO_DIR/docs/index.md"
+git_in add -A && git_in commit -qm "site"
+BEFORE=$(snapshot)
+installer fail -- --yes
+expect_log "zensical.toml"
+expect_log "WT_DECISIONS_DIR"
+expect_log "WT_PRODUCT_FILE"
+[ "$(snapshot)" = "$BEFORE" ] || fail "the directory changed"
+installer ok WT_DECISIONS_DIR=project/adr WT_PRODUCT_FILE=project/product.md -- --yes
+[ "$(ls "$REPO_DIR/docs")" = "index.md" ] || fail "the template went into the site docs/"
+[ -f "$REPO_DIR/project/adr/README.md" ] || fail "no ADR index"
+
+# Without --yes the installer asks for the places.
+new_repo docs-site-questions
+echo "site" > "$REPO_DIR/mkdocs.yml"
+# Overwrite, profile, name, remote, language, hide files, hide commits, commit,
+# branches, merge, folder of ADRs, product file (default), confirmation.
+printf '%s\n' y project demo "" one n n n trunk local adr "" y > "$TMP/answers.txt"
+run ok env WT_SOURCE="$ROOT" bash "$INSTALLER" < "$TMP/answers.txt"
+expect_log "mkdocs.yml"
+expect_conf DECISIONS_DIR=adr
+expect_conf PRODUCT_FILE=docs/product.md
+[ -f "$REPO_DIR/adr/README.md" ] || fail "no ADR index in adr/"
+
+# --- Take-over on a task branch of a project with a site: the base is main ---
+# old_site_workflow <case>: the older workflow without the places of ADRs and the
+# product file, a site, a committed status.md.
+old_site_workflow() {
+    old_workflow "$1"
+    sed -i.bak -e '/^DECISIONS_DIR=/d' -e '/^PRODUCT_FILE=/d' "$REPO_DIR/.claude/workflow.conf"
+    rm -f "$REPO_DIR/.claude/workflow.conf.bak" "$REPO_DIR/docs/product.md"
+    rm -rf "$REPO_DIR/docs/decisions"
+    mkdir -p "$REPO_DIR/docs"
+    echo "site" > "$REPO_DIR/zensical.toml"
+    echo "# Home" > "$REPO_DIR/docs/index.md"
+    echo "old status" > "$REPO_DIR/.context/status.md"
+    git_in add -A && git_in add -f .context/status.md && git_in commit -qm "site"
+}
+old_site_workflow take-over-task
+MAIN_SHA=$(git_in rev-parse main)
+git_in checkout -q -b feature/task
+echo "task" > "$REPO_DIR/task-only.txt"
+git_in add -A && git_in commit -qm "task"
+TASK_SHA=$(git_in rev-parse HEAD)
+
+CASE=take-over-task-site-yes
+BEFORE=$(snapshot)
+installer fail -- --take-over --yes .claude/commands
+expect_log "WT_DECISIONS_DIR"
+[ "$(head_branch)" = feature/task ] || fail "not back on the task branch"
+[ "$(snapshot)" = "$BEFORE" ] || fail "the directory changed"
+
+CASE=take-over-task-path-on-task-branch
+installer fail WT_DECISIONS_DIR=adr WT_PRODUCT_FILE=PRODUCT.md -- --take-over --yes task-only.txt
+expect_log "not found"
+[ "$(head_branch)" = feature/task ] || fail "not back on the task branch"
+[ "$(snapshot)" = "$BEFORE" ] || fail "the directory changed"
+
+CASE=take-over-task
+installer ok WT_DECISIONS_DIR=adr WT_PRODUCT_FILE=PRODUCT.md -- --take-over --yes .claude/commands
+[ "$(head_branch)" = "$UPDATE_BRANCH" ] || fail "not on $UPDATE_BRANCH"
+[ "$(git_in rev-parse HEAD^)" = "$MAIN_SHA" ] || fail "the update branch does not start from main"
+git_in merge-base --is-ancestor "$TASK_SHA" HEAD && fail "the task commit is in the update branch"
+[ "$(git_in rev-parse feature/task)" = "$TASK_SHA" ] || fail "the task branch changed"
+expect_conf DECISIONS_DIR=adr
+expect_conf PRODUCT_FILE=PRODUCT.md
+[ -f "$REPO_DIR/adr/README.md" ] || fail "no ADR index in adr/"
+[ "$(ls "$REPO_DIR/docs")" = "index.md" ] || fail "the template went into the site docs/"
+expect_log "from main"
+expect_log "feature/task is not changed"
+[ -z "$(git_in ls-files .context/status.md)" ] || fail "status.md is still in git"
+expect_file .context/status.md "old status"
+expect_log "Removed from git, kept on disk:"
+[ -z "$(git_in status --porcelain)" ] || fail "uncommitted changes"
+
+# The same take-over without --yes asks for the places.
+old_site_workflow take-over-site-questions
+# Folder of ADRs, product file (default), name, three languages (default); the new
+# key LEAD takes the default at the end of input.
+printf '%s\n' adr "" named "" "" "" > "$TMP/answers.txt"
+run ok env WT_SOURCE="$ROOT" bash "$INSTALLER" --take-over < "$TMP/answers.txt"
+expect_log "zensical.toml"
+expect_conf DECISIONS_DIR=adr
+expect_conf PRODUCT_FILE=docs/product.md
+grep -qx 'answer PROJECT_NAME named' "$REPO_DIR/.claude/workflow-template/manifest" || fail "the typed name is lost"
 
 [ "$FAILED" -eq 0 ] || exit 1
 echo "OK: install-agent"
