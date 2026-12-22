@@ -151,6 +151,26 @@ class SettingsTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0)
             self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"], "state")
 
+    def test_command_kept_from_acceptance(self):
+        """Kept from the acceptance of lead-handoff-hook: the command of settings.json in a
+        project path with a space, run from a subfolder, keeps the handoff verbatim."""
+        command = json.loads(SETTINGS.read_text())["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+        with tempfile.TemporaryDirectory() as tmp:
+            project = pathlib.Path(tmp) / "my project"
+            (project / ".claude/scripts").mkdir(parents=True)
+            (project / ".claude/scripts/session-handoff.py").write_bytes(HOOK.read_bytes())
+            (project / ".context/notes").mkdir(parents=True)
+            (project / "sub").mkdir()
+            (project / "CLAUDE.md").write_text("- Communication: Russian\n")
+            text = 'Решение: «да» "q" \\ \tпакет'
+            (project / ".context/notes/handoff.md").write_text(text, encoding="utf-8")
+            env = dict(os.environ, CLAUDE_PROJECT_DIR=str(project))
+            result = subprocess.run(["sh", "-c", command], input=json.dumps({"source": "compact"}),
+                                    capture_output=True, text=True, env=env, cwd=project / "sub")
+            self.assertEqual(result.returncode, 0)
+            context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
+            self.assertEqual(context, "- Communication: Russian\n" + text)
+
 
 class InstallSettingsTest(unittest.TestCase):
     def setUp(self):
