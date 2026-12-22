@@ -1,7 +1,7 @@
 ---
 title: "Повтор с попытки закрытой задачи дает второй Closes-Task"
 status: next
-priority: 38
+priority: 10
 created: 2026-12-22
 milestone: factory-project
 ---

@@ -1,7 +1,7 @@
 ---
 title: "Учебный режим contribution: один remote вместо двух"
 status: next
-priority: 28
+priority: 39
 created: 2026-11-27
 milestone: template-base
 ---

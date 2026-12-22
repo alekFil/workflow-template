@@ -1,6 +1,6 @@
 ---
 title: "Runner: подсказка агенту по ходу прогона"
-status: next
+status: rejected
 priority: 26
 created: 2026-12-20
 milestone: factory-remote
@@ -23,3 +23,9 @@ milestone: factory-remote
   между шагами.
 
 Готово, когда владелец выбрал вариант или отклонил карточку с причиной.
+
+## Reason
+
+2026-12-22, `/roadmap`: наблюдения за прогоном нет по решению владельца. После
+`runner-save-attempt` и `runner-deliver-attempt` остановка прогона и повтор с попытки
+дешевле, чем сообщения работающему агенту.

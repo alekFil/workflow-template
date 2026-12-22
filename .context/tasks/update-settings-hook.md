@@ -1,10 +1,9 @@
 ---
 title: "Хук передачи и порог сжатия при обновлении и take-over"
 status: next
-priority: 14
+priority: 11
 created: 2026-12-22
 milestone: factory-remote
-depends: lead-handoff-hook
 ---
 
 # Хук передачи и порог сжатия при обновлении и take-over

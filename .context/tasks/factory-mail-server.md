@@ -1,7 +1,7 @@
 ---
 title: "Почта фабрики: сервер сообщений"
 status: next
-priority: 36
+priority: 46
 created: 2026-12-17
 milestone: factory-team
 depends: factory-mail
