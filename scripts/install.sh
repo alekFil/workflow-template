@@ -1170,7 +1170,8 @@ else
     if [ "$NON_GIT" -gt 0 ]; then
         echo -e "${YELLOW}Warning:${NC} directory is not empty."
         echo "  Will be overwritten: WORKFLOW.md and the template files in .claude/"
-        echo "  Kept if they exist: CLAUDE.md, .claude/settings.json, files in .context/ and docs/"
+        echo "  Kept if they exist: CLAUDE.md, files in .context/ and docs/"
+        echo "  .claude/settings.json is kept; the handoff hook is added to it."
         echo "  .gitignore will be appended (not overwritten)."
         echo ""
         read -p "Continue? [y/N]: " OVERWRITE_CONFIRM <"$TTY"
@@ -1255,20 +1256,27 @@ if [[ "$HIDE_FILES" == "y" || "$HIDE_FILES" == "Y" ]]; then
     } >> "$EXCLUDE_FILE"
 fi
 
-# Disable attribution in commits. The project's own settings.json stays.
-SETTINGS_WRITTEN=false
-SETTINGS_KEPT=false
-if [[ "$HIDE_COMMITS" == "y" || "$HIDE_COMMITS" == "Y" ]]; then
-    if [ -e .claude/settings.json ] || [ -L .claude/settings.json ]; then
-        SETTINGS_KEPT=true
-    else
-        mkdir -p .claude
-        echo '{
+# .claude/settings.json: the SessionStart handoff hook and the compaction threshold
+# (WORKFLOW.md, "Handoff after compaction"). The hook script writes them: a new file,
+# with attribution hidden if asked, or the project's own file with its keys kept.
+# Without python3 a new file gets only the attribution, as before the hook.
+# SETTINGS: written (a new file), merged (the project's file), manual (unchanged).
+HIDE_ARG=()
+[[ "$HIDE_COMMITS" == "y" || "$HIDE_COMMITS" == "Y" ]] && HIDE_ARG=(--hide-commits)
+HAD_SETTINGS=false
+{ [ -e .claude/settings.json ] || [ -L .claude/settings.json ]; } && HAD_SETTINGS=true
+SETTINGS=manual
+if [ ! -L .claude/settings.json ] && command -v python3 >/dev/null 2>&1 \
+    && python3 .claude/scripts/session-handoff.py --settings .claude/settings.json "${HIDE_ARG[@]}"; then
+    [ "$HAD_SETTINGS" = true ] && SETTINGS=merged || SETTINGS=written
+elif [ "$HAD_SETTINGS" = false ] && [ ${#HIDE_ARG[@]} -gt 0 ]; then
+    mkdir -p .claude
+    echo '{
   "attribution": { "commit": "", "pr": "" }
 }' > .claude/settings.json
-        SETTINGS_WRITTEN=true
-    fi
 fi
+rm -f .claude/settings.json.tmp
+[ "$HAD_SETTINGS" = false ] && [ -f .claude/settings.json ] && SETTINGS_WRITTEN=true || SETTINGS_WRITTEN=false
 
 # Write the manifest: the files the template owns, their hashes, and the file the
 # installer itself created. Before the initial commit, so the commit holds it.
@@ -1329,7 +1337,16 @@ if [ "$CLAUDE_KEPT" = true ]; then
     echo "CLAUDE.md is kept. The template CLAUDE.md with your values: $CLAUDE_BASE."
     echo "Carry its workflow sections into your CLAUDE.md."
 fi
-if [ "$SETTINGS_KEPT" = true ]; then
+if [ "$SETTINGS" = merged ]; then
+    echo ""
+    echo ".claude/settings.json is kept: the installer added the SessionStart handoff hook"
+    echo "and \"autoCompactWindow\" if it was missing (WORKFLOW.md, \"Handoff after compaction\")."
+elif [ "$SETTINGS" = manual ]; then
+    echo ""
+    echo -e "${YELLOW}Note:${NC} .claude/settings.json has no handoff hook (a symlink, not JSON, or no python3)."
+    echo "Add the hook and the compaction threshold by hand: WORKFLOW.md, \"Handoff after compaction\"."
+fi
+if [ "$HAD_SETTINGS" = true ] && [ ${#HIDE_ARG[@]} -gt 0 ]; then
     echo ""
     echo ".claude/settings.json is kept. To hide the assistant from commits, add to it:"
     echo '  "attribution": { "commit": "", "pr": "" }'
