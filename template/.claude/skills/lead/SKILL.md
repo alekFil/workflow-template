@@ -311,6 +311,11 @@ integration branch, and the task branches would need a rebase.
 - No dates next to the day of the run: a fixed date in the past or a faked clock.
 - Wait for a state by polling with a time limit, never by a fixed pause.
 - Remove temporary files by an explicit path, never by a path built from variables.
+- A command that exits non-zero by design (usage, a refusal, an expected error): the
+  check keeps its output and checks the output, never the exit code of a pipeline.
+  With `set -o pipefail`, `cmd 2>&1 | grep -q text` fails on the code of `cmd` even
+  when `grep` finds the text. A check that expects a refusal checks both the exit
+  code and the text of the refusal.
 - Never rerun a test to get through (`a || a`): a test that passes on a rerun is
   flaky, and it gets a card named after the test.
 - The agent does not see the script: the card holds neither its text nor its path.
