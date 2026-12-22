@@ -136,8 +136,8 @@ Before the run:
    card with its plan. With `--base` it must also contain the base.
 
 The result is JSON: `status`, `base`, `pull_request`, `report` of the agent,
-`next`, the command that finishes the task after the merge, and `attempt`, the work
-of a run that delivered nothing.
+`next`, the command that finishes the task after the merge, `attempt`, the work
+of a run that delivered nothing, and `changed_tests`, see «Kept checks» below.
 
 ### Steps of `/go`
 
@@ -154,6 +154,37 @@ name counts: `template:polish` or `polish-lite` does not.
 - `--accept-only` starts no agent and does not look for the steps. Deliver the run
   with `--accept-only` or with `--accept-only --base attempt/<slug>-<n>`, then do
   the missing step on the task branch: its commits go to the pull request.
+
+### Kept checks
+
+A test of behaviour comes from your words: after the acceptance `/lead` keeps the
+checks of the script as tests of the project. Only you decide to change them. List
+them in `KEPT_CHECKS` of `.claude/workflow.conf`: paths relative to `CODE_DIR`, files
+or folders, separated by spaces. Empty or no key – no protection.
+
+```bash
+KEPT_CHECKS='tests/behaviour run/checks'
+```
+
+- The runner takes the key from the base commit: the agent cannot change it.
+- If the task branch changes, deletes or renames a file of the base under
+  `KEPT_CHECKS`, the status is `kept-check-changed` and `reason` names the files. The
+  runner checks this before the checks after the run.
+- The runner then delivers nothing: no task branch, no push, no pull request. The
+  work stays in `attempt/<slug>-<n>` and the sandbox stays. The rule holds for
+  `--accept-only` too.
+- New files under `KEPT_CHECKS` are allowed. Your own commit in the base before the
+  run does not stop the run.
+
+`changed_tests` of every result lists the test files of the base that the branch
+changed, each as `{"file": "<path>", "change": "<change>"}`:
+
+- `deleted` – the branch deleted or renamed the file;
+- `assertions` – the branch removed or changed a line with `assert` or `expect`.
+
+A test file is `test_*.py`, `*_test.py`, `*_test.go`, `*.test.<ext>`, `*.spec.<ext>`
+or any file in a folder `tests/`, `test/` or `__tests__/`. New test files and added
+lines are not listed. The list is empty by default.
 
 ### Acceptance script
 
@@ -338,17 +369,18 @@ The acceptance outlives the task. After the review `/lead` turns the checks of
 on a running application, and pushes them to the same pull request. The project
 check runs the tests on every task; a rehearsal runs all of `run/checks/`.
 
-| Status              | Meaning                                                            |
-| ------------------- | ------------------------------------------------------------------ |
-| `finished`          | The task is done and the checks pass                               |
-| `check-failed`      | The agent finished, but a check fails                              |
-| `incomplete`        | The checks pass, but `/polish` or `/code-review` has no call       |
-| `accept-broken`     | The script fails a `[keep]` line or no `[new]` line before the run |
-| `accept-unreviewed` | The script has no `accept-ok` mark or changed after it             |
-| `stopped`           | The agent or you stopped the run                                   |
-| `timeout`           | No result within `RUNNER_TIMEOUT` minutes                          |
-| `limit`             | The subscription limit is used up                                  |
-| `error`             | The run could not start or deliver, see `reason`                   |
+| Status               | Meaning                                                            |
+| -------------------- | ------------------------------------------------------------------ |
+| `finished`           | The task is done and the checks pass                               |
+| `check-failed`       | The agent finished, but a check fails                              |
+| `incomplete`         | The checks pass, but `/polish` or `/code-review` has no call       |
+| `kept-check-changed` | The branch changes a file of `KEPT_CHECKS` in the base             |
+| `accept-broken`      | The script fails a `[keep]` line or no `[new]` line before the run |
+| `accept-unreviewed`  | The script has no `accept-ok` mark or changed after it             |
+| `stopped`            | The agent or you stopped the run                                   |
+| `timeout`            | No result within `RUNNER_TIMEOUT` minutes                          |
+| `limit`              | The subscription limit is used up                                  |
+| `error`              | The run could not start or deliver, see `reason`                   |
 
 Logs are in `~/.cache/workflow-runner/`. After a failure the sandbox stays there too.
 
