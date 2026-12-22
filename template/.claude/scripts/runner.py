@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run one task card with /go in a sandbox and accept the result.
 
-    python3 .claude/scripts/runner.py <slug> [--base <branch> | --accept-only] [--no-pr]
+    python3 .claude/scripts/runner.py <slug> [--base <branch>] [--accept-only] [--no-pr]
 
 The runner is a plain program, not an agent. It clones the repository into a
 sandbox, runs `claude -p "/go <slug> --runner"` there, checks the result in a fresh
@@ -26,7 +26,14 @@ attempt/<slug>-<n>, the next free number: the commits of the sandbox and a commi
 the uncommitted files, ignored files left out. The commit runs the owner's hooks (in a
 container with docker), never the settings, hooks or attributes of the sandbox. A
 refused commit leaves attempt.diff in the run directory. `attempt` of the result names
-the branch and the diff; `--base attempt/<slug>-<n>` goes on from the attempt.
+the branch, its commit and the diff; `--base attempt/<slug>-<n>` goes on from the
+attempt with the agent.
+
+`--accept-only --base attempt/<slug>-<n>` delivers the attempt without the agent: the
+checks before run on the base commit of the run that saved it, then the runner commits
+`chore: close task <slug>` on the attempt through the owner's hooks, runs the checks
+after on that commit and delivers it as the task branch. Only the commit the run saved
+is delivered; the branch of the attempt does not change.
 
 Settings in .claude/workflow.conf: RUNNER_CHECK (project check, a shell command),
 RUNNER_TIMEOUT (minutes, for the agent and for each check), RUNNER_ISOLATION (none or
@@ -789,6 +796,8 @@ class Runner:
         self.base_name = base
         # No agent: the checks of the finished branch of a kept sandbox.
         self.accept_only = accept_only
+        # --accept-only --base attempt/<slug>-<n>: no agent, the delivery of an attempt.
+        self.attempt_name = base if accept_only else None
         # MERGE_MODE=pr: push the task branch, open no pull request.
         self.no_pr = no_pr
         self.started = time.monotonic()
@@ -834,6 +843,8 @@ class Runner:
             "next": None,
             # The work of an agent run that delivered nothing, see save_attempt().
             "attempt": None,
+            # --accept-only --base: the attempt the run delivers.
+            "from_attempt": self.attempt_name,
         }
         cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
         # Two projects may share a directory name.
@@ -847,6 +858,10 @@ class Runner:
         self.log_file = self.run_dir / "run.jsonl"
         # The repository that reads the commits of the sandbox, see inspection().
         self.inspect_dir = None
+        # The copy of the attempt the checks clone, see copy_attempt().
+        self.copy_dir = None
+        # The sandbox of the run that saved the attempt, see load_attempt().
+        self.attempt_sandbox = None
         # The commit the task branch of the sandbox starts at, and the owner's git
         # identity there: set by prepare_sandbox().
         self.start = None
@@ -1196,7 +1211,9 @@ class Runner:
         # The integration branch as origin knows it (MERGE_MODE=local: as it is here).
         self.integration = self.base
         self.pr_target = self.target
-        if self.accept_only:
+        if self.attempt_name:
+            self.load_attempt()
+        elif self.accept_only:
             self.load_sandbox()
         elif self.base_name in (None, self.target):
             self.base_name = self.target
@@ -1292,8 +1309,9 @@ class Runner:
 
     # --- The sandbox of an earlier run (--accept-only) ---
 
-    def find_sandbox(self):
-        """The sandbox of the newest run of the task that kept one, and its result."""
+    def task_runs(self):
+        """(folder name, result) of the earlier runs of the task, the newest first.
+        A finished run ends the list with a refusal: the task is delivered."""
         runs = []
         for path in self.project_dir.glob("*/result.json"):
             try:
@@ -1307,6 +1325,11 @@ class Runner:
         for _, name, found in sorted(runs, reverse=True):
             if found.get("status") == "finished":
                 raise RunError(f"the run {name} has delivered {self.slug}: nothing to accept")
+            yield name, found
+
+    def find_sandbox(self):
+        """The sandbox of the newest run of the task that kept one, and its result."""
+        for name, found in self.task_runs():
             sandbox = Path(found["sandbox"]) if found.get("sandbox") else None
             # Only a sandbox of the runner: result.json is a file anyone may edit.
             if (
@@ -1338,13 +1361,133 @@ class Runner:
         )  # fmt: skip
         if rev(self.base, cwd=self.inspection()) != self.base:
             raise RunError(f"the sandbox {sandbox.name} has no base commit of its run")
-        self.base_name = found.get("base") or self.target
         self.set_source()
+        self.take_run_base(found)
+
+    def take_run_base(self, found):
+        """The base name of an earlier run and the target of its pull request."""
+        self.base_name = found.get("base") or self.target
         if self.pull_request and self.base_name != self.target:
             if self.on_origin(self.base_name):
                 self.pr_target = self.base_name
             else:
                 self.result["notes"].append(self.local_base_note(self.base_name))
+
+    # --- The attempt of an earlier run (--accept-only --base attempt/<slug>-<n>) ---
+
+    def find_attempt_run(self):
+        """The result of the newest run of the task that saved the attempt."""
+        for name, found in self.task_runs():
+            attempt = found.get("attempt")
+            if isinstance(attempt, dict) and attempt.get("branch") == self.attempt_name:
+                return name, found
+        raise RunError(f"no run of {self.slug} saved {self.attempt_name}")
+
+    def load_attempt(self):
+        """The base of the run that saved the attempt, and the attempt as it saved it."""
+        name, found = self.find_attempt_run()
+        log(f"accept only: {self.attempt_name} of the run {name}")
+        recorded = found["attempt"].get("commit")
+        commit = r"[0-9a-f]{40}|[0-9a-f]{64}"
+        if not isinstance(recorded, str) or not re.fullmatch(commit, recorded):
+            raise RunError(
+                f"the run {name} did not record the commit of {self.attempt_name}"
+                f" (an older runner): go on with --base {self.attempt_name}"
+            )
+        self.attempt_tip = rev(f"refs/heads/{self.attempt_name}")
+        if not self.attempt_tip:
+            raise RunError(f"the branch {self.attempt_name} does not exist")
+        if self.attempt_tip != recorded:
+            raise RunError(
+                f"{self.attempt_name} is not the commit the run {name} saved: the runner"
+                " delivers only the attempt as it was saved"
+            )
+        self.base = found.get("base_commit")
+        if not isinstance(self.base, str) or not re.fullmatch(commit, self.base):
+            raise RunError(f"the run {name} has no base commit")
+        contains = ("merge-base", "--is-ancestor", self.base, self.attempt_tip)
+        if rev(self.base) != self.base or git_try(*contains).code != 0:
+            raise RunError(f"{self.attempt_name} does not contain the base commit of its run")
+        sandbox = Path(found["sandbox"]) if found.get("sandbox") else None
+        if sandbox and sandbox.parent == self.project_dir:
+            self.attempt_sandbox = sandbox
+        self.take_run_base(found)
+        if not self.pull_request and git_try(*contains[:2], self.integration, self.base).code:
+            # `next` merges with --ff-only: it stops until the branch is rebased.
+            self.result["notes"].append(
+                f"{self.target} moved on after the run {name}: rebase the task branch"
+                f" onto {self.target} before the command of next"
+            )
+
+    def load_attempt_card(self):
+        """The card in the attempt, and the owner's copy the delivery cleans up."""
+        self.card = f"{self.conf['TASKS_DIR']}/{self.slug}.md"
+        self.card_file = ROOT / self.card
+        in_attempt = blob(self.attempt_tip, self.card)
+        if in_attempt is None:
+            raise RunError(
+                f"{self.attempt_name} has no card {self.card}: a closed task is accepted"
+                " by --accept-only without --base"
+            )
+        fields = card_fields(in_attempt)
+        self.title = fields.get("title") or self.slug
+        self.milestone = fields.get("milestone") or None
+        self.tip = self.attempt_tip
+        self.owner_commit = rev(f"refs/heads/{self.branch}")
+        self.check_branch()
+        changes = git("rev-list", f"{self.base}..{self.attempt_tip}", "--", self.card).split()
+        # The first version is the owner's copy the agent run started with.
+        in_sandbox = blob(changes[-1], self.card) if changes else in_attempt
+        status = git("status", "--porcelain", "--untracked-files=all", "--", self.card)
+        self.card_untracked = status.startswith("??")
+        edited = self.card_file.read_bytes() if status and self.card_file.exists() else None
+        self.card_content = edited
+        # clean_up() removes the owner's copy only if the run started with it as it is.
+        self.card_edited = edited is not None and edited == in_sandbox
+        self.identity = self.owner_identity()
+        self.copy_attempt()
+
+    def copy_attempt(self):
+        """The source of the checks: a repository without alternates, so git in a
+        container of a check finds every object."""
+        self.copy_dir = tempfile.TemporaryDirectory(prefix="runner-attempt-")
+        self.source = Path(self.copy_dir.name) / "attempt.git"
+        git("init", "-q", "--bare", f"--object-format={self.object_format()}", str(self.source))
+        ref = f"refs/heads/{self.attempt_name}"
+        self.git_local("fetch", "-q", "--no-tags", str(ROOT), f"+{ref}:{ref}", cwd=self.source)
+        if rev(ref, cwd=self.source) != self.attempt_tip:
+            raise RunError(f"{self.attempt_name} changed during the run")
+
+    def close_attempt(self):
+        """The commit that closes the task on top of the attempt, through the owner's hooks."""
+        inspect = self.inspection()
+        git("update-ref", "refs/attempt/close", self.attempt_tip, cwd=inspect)
+        trailers = f"Closes-Task: {self.slug}"
+        if self.milestone:
+            trailers += f"\nMilestone: {self.milestone}"
+        made, why = self.hooked_commit(
+            "close",
+            "refs/attempt/close",
+            (("checkout", "-q", "--detach", self.attempt_tip), ("rm", "-q", "--", self.card)),
+            self.attempt_tip,
+            ("-m", f"chore: close task {self.slug}", "-m", trailers),
+        )
+        if not made:
+            raise RunError(f"the closing commit of {self.attempt_name} failed: {why}")
+        self.tip = made
+        # deliver() takes the task branch from INSPECTED.
+        git("update-ref", INSPECTED, made, cwd=inspect)
+        self.git_local(
+            "fetch", "-q", "--no-tags", "--no-write-fetch-head", str(inspect),
+            f"+{INSPECTED}:refs/heads/{self.branch}", cwd=self.source,
+        )  # fmt: skip
+
+    def remove_attempt_sandbox(self):
+        """The sandbox of the run that saved the attempt: the task is delivered."""
+        sandbox = self.attempt_sandbox
+        if sandbox and (sandbox / "origin.git").is_dir() and (sandbox / "work").is_dir():
+            for path in (sandbox / "origin.git", sandbox / "work"):
+                shutil.rmtree(path, ignore_errors=True)
 
     # --- Reading the sandbox ---
     # The agent writes the settings, the attributes, the hooks and the refs of the
@@ -1371,9 +1514,12 @@ class Runner:
         return git("rev-parse", "--show-object-format") or "sha1"
 
     def close_inspection(self):
-        if self.inspect_dir is not None:
-            self.inspect_dir.cleanup()
-            self.inspect_dir = None
+        """Remove the repositories of the runner: the inspection and the copy of an attempt."""
+        for name in ("inspect_dir", "copy_dir"):
+            folder = getattr(self, name)
+            if folder is not None:
+                folder.cleanup()
+                setattr(self, name, None)
 
     def take_tip(self):
         """Fetch the task branch of the sandbox for reading; its commit, or None."""
@@ -1698,21 +1844,9 @@ class Runner:
         # /close pushes with options when HOSTING=gitlab.
         git("config", "receive.advertisePushOptions", "true", cwd=self.origin)
         self.git_local("clone", "-q", str(self.origin), str(self.work))
-        identity = {}
-        if self.isolation == "docker":
-            # A container has neither the variables nor the passwd entry git could
-            # take the identity from: give it the one git uses here.
-            ident = git_try("var", "GIT_AUTHOR_IDENT").out.strip()
-            found = re.fullmatch(r"(.*) <(.*)> \d+ [+-]\d{4}", ident)
-            if found:
-                identity = dict(zip(("user.name", "user.email"), found.groups()))
-        for key in ("user.name", "user.email"):
-            done = git_try("config", key)
-            if done.code == 0:
-                identity[key] = done.out.strip()
-            if identity.get(key):
-                git("config", key, identity[key], cwd=self.work)
-        self.identity = identity
+        self.identity = self.owner_identity()
+        for key, value in self.identity.items():
+            git("config", key, value, cwd=self.work)
         if self.owner_commit:
             ref = f"refs/heads/{self.branch}"
             git("fetch", "-q", str(ROOT), f"{ref}:{ref}", cwd=self.work)
@@ -1730,6 +1864,22 @@ class Runner:
         self.start = rev("HEAD", cwd=self.work)
         # The snapshot of the attempt may start at it: the card commit is only here.
         self.take_sandbox_commit(self.work, "HEAD", "start")
+
+    def owner_identity(self):
+        """user.name and user.email of the owner for the commits of the runner."""
+        identity = {}
+        if self.isolation == "docker":
+            # A container has neither the variables nor the passwd entry git could
+            # take the identity from: give it the one git uses here.
+            ident = git_try("var", "GIT_AUTHOR_IDENT").out.strip()
+            found = re.fullmatch(r"(.*) <(.*)> \d+ [+-]\d{4}", ident)
+            if found:
+                identity = dict(zip(("user.name", "user.email"), found.groups()))
+        for key in ("user.name", "user.email"):
+            done = git_try("config", key)
+            if done.code == 0:
+                identity[key] = done.out.strip()
+        return {key: value for key, value in identity.items() if value}
 
     def unfinished(self, last):
         """Why the task is not finished yet, or None."""
@@ -2020,13 +2170,18 @@ class Runner:
             if warning:
                 log(warning)
                 self.result["notes"].append(warning)
-        if self.accept_only:
+        if self.attempt_name:
+            self.load_attempt_card()
+        elif self.accept_only:
             self.load_done_card()
         else:
             self.load_card()
         self.load_checks()
         self.prepare_isolation()
-        if self.accept_only:
+        if self.attempt_name:
+            self.run_checks(self.source, self.base, "before", self.judge_before)
+            self.close_attempt()
+        elif self.accept_only:
             # The sandbox holds the work of the agent: it stays until the delivery.
             self.run_checks(self.origin, self.base, "before", self.judge_before)
         else:
@@ -2037,6 +2192,7 @@ class Runner:
         self.deliver()
         self.result["status"] = "finished"
         try:
+            self.remove_attempt_sandbox()
             self.clean_up()
         except (RunError, OSError) as error:
             # A failed clean-up does not undo a delivered task.
@@ -2111,6 +2267,8 @@ class Runner:
         self.result["attempt"] = {
             "branch": name if tip else None,
             "diff": str(diff) if diff else None,
+            # --accept-only --base delivers the attempt only as it is saved here.
+            "commit": tip,
         }
         if why:
             self.result["notes"].append(f"the uncommitted work is not committed: {why}")
@@ -2264,13 +2422,30 @@ class Runner:
     def commit_attempt(self, parent, snapshot, number):
         """Commit the snapshot on parent through the owner's hooks: (commit, None) or
         (None, why not)."""
-        clone = self.run_dir / "attempt"
+        log(f"commit of attempt/{self.slug}-{number}")
+        return self.hooked_commit(
+            "attempt",
+            "refs/attempt/snapshot",
+            (("checkout", "-q", "--detach", snapshot), ("reset", "-q", "--soft", parent)),
+            parent,
+            (
+                "-m", f"chore: attempt {number} of {self.slug}",
+                "-m", f"The uncommitted work of the agent after: {self.result['status']}.",
+                "-m", f"Task: {self.slug}",
+            ),
+        )  # fmt: skip
+
+    def hooked_commit(self, name, ref, steps, parent, messages):
+        """A commit through the owner's hooks in a clone of ref of the inspection
+        repository: the steps run without hooks, then `git commit` with the messages.
+        (commit, None) or (None, why not); the log is <name>-commit.log."""
+        clone = self.run_dir / name
         inspect = self.inspection()
         empty = git("hash-object", "-t", "tree", "--stdin", cwd=inspect)
         # No attributes of the files of the agent, and no hooks but the commit's.
         quiet = {"GIT_ATTR_SOURCE": empty}
         hooks = git("rev-parse", "--path-format=absolute", "--git-path", "hooks")
-        copied = self.run_dir / "attempt-hooks"
+        copied = self.run_dir / f"{name}-hooks"
         try:
             if self.isolation == "docker" and Path(hooks).is_dir():
                 # A hook linked to a file outside the mount would be missing in the
@@ -2280,9 +2455,8 @@ class Runner:
             git("init", "-q", f"--object-format={self.object_format()}", str(clone))
             self.git_local(
                 "fetch", "-q", "--no-tags", "--no-write-fetch-head", str(inspect),
-                "+refs/attempt/snapshot:refs/attempt/snapshot", cwd=clone,
+                f"+{ref}:{ref}", cwd=clone,
             )  # fmt: skip
-            steps = (("checkout", "-q", "--detach", snapshot), ("reset", "-q", "--soft", parent))
             for args in steps:
                 git(
                     "-c", f"core.hooksPath={os.devnull}", *args,
@@ -2292,26 +2466,21 @@ class Runner:
             command += ["-c", f"core.hooksPath={hooks}"]
             for key, value in self.identity.items():
                 command += ["-c", f"{key}={value}"]
-            command += [
-                "commit", "-q",
-                "-m", f"chore: attempt {number} of {self.slug}",
-                "-m", f"The uncommitted work of the agent after: {self.result['status']}.",
-                "-m", f"Task: {self.slug}",
-            ]  # fmt: skip
+            command += ["commit", "-q", *messages]
             mounts = [(clone, "rw")] + ([(hooks, "ro")] if Path(hooks).is_dir() else [])
-            command, env, name = self.contained(command, clone, mounts)
-            log(f"commit of attempt/{self.slug}-{number} with the hooks {hooks}")
+            command, env, container = self.contained(command, clone, mounts)
+            log(f"{name} commit with the hooks {hooks}")
             try:
-                done = run(command, clone, self.timeout, env, name)
+                done = run(command, clone, self.timeout, env, container)
             except Interrupted as error:
                 return None, f"the runner got {error} during the commit"
-            (self.run_dir / "attempt-commit.log").write_text(
+            (self.run_dir / f"{name}-commit.log").write_text(
                 self.mask(done.out + done.err), encoding="utf-8"
             )
             if done.code is None:
                 return None, f"the commit did not end in {self.timeout / 60:g} min"
             if done.code != 0:
-                return None, f"the commit failed ({done.code}): see attempt-commit.log"
+                return None, f"the commit failed ({done.code}): see {name}-commit.log"
             # The hooks may run the code of the agent: the clone is a sandbox now.
             made = self.take_sandbox_commit(clone, "HEAD", "made")
             if not made or made == parent:
@@ -2413,7 +2582,7 @@ def main(arguments):
         return 0
     usage = (
         "Usage: python3 .claude/scripts/runner.py <slug>"
-        " [--base <branch> | --accept-only] [--no-pr]"
+        " [--base <branch>] [--accept-only] [--no-pr]"
     )
     base = None
     accept_only = False
@@ -2432,8 +2601,12 @@ def main(arguments):
     if not arguments or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", arguments[0]):
         print(usage, file=sys.stderr)
         return 2
-    if accept_only and base is not None:
-        refusal = "--base and --accept-only do not go together: the sandbox knows the base"
+    attempt = rf"attempt/{re.escape(arguments[0])}-[1-9][0-9]*"
+    if accept_only and base is not None and not re.fullmatch(attempt, base):
+        refusal = (
+            "--accept-only takes --base only for an attempt attempt/<slug>-<n> of the task:"
+            " the sandbox knows the base"
+        )
         print(f"runner: {refusal}\n{usage}", file=sys.stderr)
         return 2
     # Before any git command: a value like "--upload-pack=..." must never reach git.
