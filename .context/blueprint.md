@@ -92,7 +92,9 @@
 6. Место ADR и продукта: `WT_DECISIONS_DIR` и `WT_PRODUCT_FILE`, по умолчанию
    `docs/decisions` и `docs/product.md`. Если в проекте есть генератор сайта
    документации (`mkdocs.yml`, `zensical.toml` и другие), установщик спрашивает оба
-   пути. С `--yes` установщик останавливается до любого изменения.
+   пути. С `--yes` установщик останавливается до любого изменения. Путь в
+   `.context/` допустим, кроме папок и файлов workflow: `tasks`, `notes`,
+   `history`, `discussions`, `blueprint.md`, `status.md`.
 
 Обновление по манифесту и `--take-over` создают `feature/workflow-update-<дата>` от
 ветки интеграции: `main`, `dev` в модели `dev`, `origin/<ветка>` при
@@ -102,6 +104,7 @@
 
 `scripts/uninstall.sh` удаляет `.claude/`, `.context/`, `CLAUDE.md`, `WORKFLOW.md`
 и блоки шаблона в `.gitignore` и `.git/info/exclude`. ADR и продукт сохраняет.
+Если они лежат в `.context/`, скрипт удаляет остальное содержимое `.context/`.
 
 ## 3. Потоки использования
 
