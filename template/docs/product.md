@@ -19,6 +19,14 @@ to the shown text.
 - {principle, for example: one primary job}
 - {principle, for example: minimal operational complexity}
 
+## Data volumes
+
+Working volumes of the data, now and in a year. The owner gives the values; the
+acceptance of a task that reads a list measures on them.
+
+- {for example: files in a library – 50 000 now, 150 000 in a year}
+- {for example: users at the same time – 20 now, 100 in a year}
+
 ## Core functionality
 
 - {function without which the product loses its point}

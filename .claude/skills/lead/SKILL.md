@@ -48,6 +48,17 @@ Tell the owner the chosen path in one sentence. The owner can change it.
      the request names none, propose a number in step 1 and write the answer into
      the card. Never set a threshold yourself.
    - The card holds the estimate of the task, see «Size of the task».
+   - A task that reads or writes data as a list (files, rows, users) names the
+     working volume from `<PRODUCT_FILE>`. The acceptance measures the time on this
+     volume with a margin of 2 times, on synthetic data that a script of the project
+     builds. The card names the conditions of the measurement: the worst of 3
+     measurements, the data and the role as in the product. The agent measures in
+     the same conditions. When `<PRODUCT_FILE>` names no volume, ask the owner in
+     step 1.
+   - Findings of a previous run go into the card without words about the time limit
+     or the timeout. Never ask the agent to hurry. A task that does not fit
+     `RUNNER_TIMEOUT` is split (see «Size of the task»), or the limit is raised after
+     the owner's «yes».
 3. **Acceptance script.** Write `<TASKS_DIR>/<slug>.accept.sh` by the rules below.
    Run it on the current code: it must fail, and fail on the points the task is for.
 4. **Second opinion.** Start one fresh agent with the `Agent` tool:
@@ -91,6 +102,17 @@ Tell the owner the chosen path in one sentence. The owner can change it.
    decisions and what it did not check. Check here what can be checked here. Read the
    places only a person can judge. Where the report contradicts the JSON (push, pull
    request, status), the JSON is right.
+   - Pass to the owner verbatim the sections of the report «Deviations from the
+     card», «Not run», «Decided without you», ADR candidates and what remains for the
+     owner. A deviation from the card is a question to the owner.
+   - «Not run» holds a step of the chain or a required command of the project: do
+     not ask for a merge. Finish the step first: `/code-review` by a fresh agent,
+     `/polish`, the command of the project.
+   - Each flaky test of the report gets a card named after the test.
+   - A risk without steps, expected and actual behaviour: check it yourself, or do
+     not pass it on.
+   - Explain each item of `changed_tests` of the result by the card. An item without
+     a basis in the card is a question to the owner.
 9. **Keep the checks.** The acceptance outlives the task: otherwise the project checks
    only the current task and misses regressions in the old ones. When the run is
    `finished`, read the copy of the script: `accept.sh` in the folder of the run,
@@ -101,16 +123,24 @@ Tell the owner the chosen path in one sentence. The owner can change it.
      project check (`RUNNER_CHECK`) runs it on every task;
    - behaviour that shows only on a running application – a file in `run/checks/`,
      if the project has it (`/rehearsal`): every rehearsal runs all of them;
-   - a check the tests of the agent already cover – skip it and name it in the
-     report.
+   - a `[new]` check the tests of the agent already cover – skip it and name it in
+     the report. A `[keep]` check always becomes permanent: the next agent may
+     rewrite the tests of the agent.
 
-   Run the project check, commit `test: keep the acceptance of <slug>` with
-   `Task: <slug>` and push the task branch: the pull request updates. Two levels stay
-   apart: the project check is fast and runs on every task; the full `run/checks/`
-   runs in a rehearsal before a rollout.
+   With `KEPT_CHECKS` in `.claude/workflow.conf`, the permanent checks go there: the
+   runner refuses a run whose agent changed them. Run the full project check
+   (`RUNNER_CHECK`) in one run with the new tests inside it, not the new tests alone:
+   a new test may break other tests of the suite. Then commit `test: keep the
+   acceptance of <slug>` with `Task: <slug>` and push the task branch: the pull
+   request updates. Two levels stay apart: the project check is fast and runs on
+   every task; the full `run/checks/` runs in a rehearsal before a rollout.
 10. **Report.** Status, the pull request link, the decisions of the agent, your
     review, the kept checks, the use of the limits (`rate_limit`), the version the
-    owner chose and the deferred cards, if the task grew. Then:
+    owner chose and the deferred cards, if the task grew. The new and changed tests
+    of behaviour (the kept checks) go in plain words, one line per test: the owner
+    reads this list instead of the code of the tests. Ask for a merge only after a
+    green pipeline of the pull request that you saw yourself; if you cannot see the
+    pipeline, say so and do not ask for a merge. Then:
     - `MERGE_MODE=pr`: start `.claude/scripts/workflow.sh watch-merge <branch>
       <target>` in the background. On `MERGED` run the command from `next` and report.
     - `MERGE_MODE=local`: the command in `next` merges the branch. Run it only after
@@ -281,10 +311,29 @@ integration branch, and the task branches would need a rebase.
 - No dates next to the day of the run: a fixed date in the past or a faked clock.
 - Wait for a state by polling with a time limit, never by a fixed pause.
 - Remove temporary files by an explicit path, never by a path built from variables.
+- Never rerun a test to get through (`a || a`): a test that passes on a rerun is
+  flaky, and it gets a card named after the test.
 - The agent does not see the script: the card holds neither its text nor its path.
 - The script decides "passed or not". Never call a failed task done.
 - A kept check changes or goes away only when an ADR cancels the behaviour. A failing
   kept check is a regression until the cause is found in the code.
+
+## CI and the project check
+
+Before the first task of a project, compare its CI (`.gitlab-ci.yml`,
+`.github/workflows/`) with `RUNNER_CHECK` and `run/checks/`. Name to the owner each CI
+job that can run on this machine and is in neither. The project pins the version of
+the language as in the CI image (`.python-version`, `.nvmrc`, `go.mod`); name a
+missing pin. A job only CI runs fails the pull request after the runner accepted it.
+
+## Handoff
+
+After `/close` of a task, and after each task of a batch, write
+`.context/notes/handoff.md` (not in git). The first line is the language line of
+`CLAUDE.md`. Then: the decisions of the owner with their dates, the state of the
+batch, the open pull requests, the questions to the owner. The `SessionStart` hook of
+`.claude/settings.json` brings the file back after compaction and after `/clear`, so
+the session goes on without asking the owner again.
 
 ## By hand path
 
