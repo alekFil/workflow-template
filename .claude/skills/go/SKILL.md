@@ -68,14 +68,16 @@ report which cards went without a discussion.
 4. **Implement.** Follow `.claude/skills/dev/SKILL.md` with two exceptions: the
    decision rule below replaces "stop and ask", and after implementation go on to
    step 5 instead of reporting. Write tests for new code.
-5. **Polish.** Run the algorithm of `.claude/skills/polish/SKILL.md` on the task diff.
-   Apply every finding you would recommend; skip the rest. No per-item confirmation.
+5. **Polish.** Call `/polish` with the `Skill` tool (`skill: polish`) on the task
+   diff: the runner counts the step only by this call. Apply every finding you would
+   recommend; skip the rest. No per-item confirmation.
 6. **Verify.** Run every item of `### Verification` that can run here, plus the
    project checks for the touched parts (`CLAUDE.md` → Environment and commands:
    tests, linters, type checks). Fix failures and rerun until green. Items that need
    the owner or an external environment – list them as not run, with the reason.
-   Then run the built-in `/code-review` at level `medium` with `--fix` on the
-   uncommitted diff of the card. Check each applied fix, revert a wrong one, and
+   Then call the built-in `/code-review` with the `Skill` tool (`skill: code-review`,
+   `args: medium --fix`) on the uncommitted diff of the card: the runner counts the
+   step only by this call. Check each applied fix, revert a wrong one, and
    rerun the checks of the touched parts until green. Bugs it finds outside the
    card's diff go into the report, not into the code.
 7. **Commit.** Follow `.claude/skills/commit/SKILL.md` without the confirmation
