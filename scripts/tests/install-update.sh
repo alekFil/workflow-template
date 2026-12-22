@@ -266,5 +266,73 @@ expect_file .claude/settings.local.json "{}"
 expect_log ".claude/rules/project-workflow.md"
 grep -q 'workflow-template' "$REPO_DIR/.gitignore" && fail "the .gitignore block is left"
 
+# --- An update started on a task branch: the base is the integration branch ---
+new_repo update-task
+install_from "$ROOT" "${ANSWERS[@]}"
+MAIN_SHA=$(git_in rev-parse main)
+git_in checkout -q -b feature/task
+echo "task" > "$REPO_DIR/task.txt"
+git_in add -A && git_in commit -qm "task"
+TASK_SHA=$(git_in rev-parse HEAD)
+update_from "$NEW" ok --yes </dev/null
+[ "$(head_branch)" = "$UPDATE_BRANCH" ] || fail "not on $UPDATE_BRANCH"
+[ "$(git_in rev-parse HEAD^)" = "$MAIN_SHA" ] || fail "the update branch does not start from main"
+[ "$(git_in rev-parse feature/task)" = "$TASK_SHA" ] || fail "the task branch changed"
+expect_missing task.txt
+expect_log "from main"
+expect_log "feature/task is not changed"
+
+# The update branch exists: refused, back on the task branch.
+CASE=update-task-branch-taken
+git_in checkout -q feature/task
+update_from "$NEW" fail --yes </dev/null
+expect_log "already exists"
+[ "$(head_branch)" = feature/task ] || fail "not back on the task branch"
+[ -z "$(git_in status --porcelain)" ] || fail "files changed"
+
+# --- MERGE_MODE=pr with origin: the base is origin/main after fetch ---
+new_repo update-origin
+install_from "$ROOT" project demo "" one n n y trunk pr y
+git init -q --bare "$TMP/origin.git"
+git_in remote add origin "$TMP/origin.git"
+git_in push -q origin main
+git clone -q "$TMP/origin.git" "$TMP/other"
+echo "remote" > "$TMP/other/remote.txt"
+git -C "$TMP/other" add -A && git -C "$TMP/other" commit -qm "remote"
+git -C "$TMP/other" push -q origin main
+update_from "$NEW" ok --yes </dev/null
+[ "$(head_branch)" = "$UPDATE_BRANCH" ] || fail "not on $UPDATE_BRANCH"
+[ "$(git_in rev-parse HEAD^)" = "$(git -C "$TMP/other" rev-parse HEAD)" ] || fail "the base is not origin/main"
+expect_log "from origin/main"
+
+# --- BRANCH_MODEL=dev: the base is dev ---
+new_repo update-dev
+install_from "$ROOT" project demo "" one n n y dev local y
+[ "$(head_branch)" = dev ] || fail "no dev branch"
+echo "dev" > "$REPO_DIR/dev.txt"
+git_in add -A && git_in commit -qm "dev work"
+DEV_SHA=$(git_in rev-parse HEAD)
+git_in checkout -q -b feature/task
+echo "task" > "$REPO_DIR/task.txt"
+git_in add -A && git_in commit -qm "task"
+update_from "$NEW" ok --yes </dev/null
+[ "$(git_in rev-parse HEAD^)" = "$DEV_SHA" ] || fail "the update branch does not start from dev"
+expect_log "from dev"
+
+# --- An ignored file of the task branch that the base tracks: refused, kept ---
+new_repo update-ignored-clash
+install_from "$ROOT" "${ANSWERS[@]}"
+echo "shared" > "$REPO_DIR/local.env"
+git_in add -A && git_in commit -qm "tracked local.env"
+git_in checkout -q -b feature/task
+git_in rm -q --cached local.env
+echo "local.env" > "$REPO_DIR/.git/info/exclude"
+echo "mine" > "$REPO_DIR/local.env"
+git_in commit -qm "untrack local.env"
+update_from "$NEW" fail --yes </dev/null
+expect_log "local.env"
+[ "$(head_branch)" = feature/task ] || fail "not on the task branch"
+expect_file local.env "mine"
+
 [ "$FAILED" -eq 0 ] || exit 1
 echo "OK: install-update"
