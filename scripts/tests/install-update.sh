@@ -266,6 +266,28 @@ expect_file .claude/settings.local.json "{}"
 expect_log ".claude/rules/project-workflow.md"
 grep -q 'workflow-template' "$REPO_DIR/.gitignore" && fail "the .gitignore block is left"
 
+# --- uninstall.sh keeps ADRs and the product file inside .context/ ---
+new_repo uninstall-context
+run_in_repo ok env WT_SOURCE="$ROOT" WT_DECISIONS_DIR=.context/decisions \
+    WT_PRODUCT_FILE=.context/product.md bash "$INSTALLER" --yes </dev/null
+echo "own ADR" > "$REPO_DIR/.context/decisions/2026-01-01-own.md"
+echo "task" > "$REPO_DIR/.context/tasks/one.md"
+answers y
+run_in_repo ok bash "$UNINSTALLER" < "$TMP/answers.txt"
+[ -f "$REPO_DIR/.context/decisions/README.md" ] || fail "the ADR index is removed"
+expect_file .context/decisions/2026-01-01-own.md "own ADR"
+[ -f "$REPO_DIR/.context/product.md" ] || fail "the product file is removed"
+expect_missing .context/tasks
+expect_missing .context/blueprint.md
+expect_missing CLAUDE.md
+expect_missing .claude/workflow.conf
+expect_log ".context/ except the project documents"
+# A second run without workflow.conf keeps them too.
+answers y
+run_in_repo ok bash "$UNINSTALLER" < "$TMP/answers.txt"
+expect_file .context/decisions/2026-01-01-own.md "own ADR"
+[ -f "$REPO_DIR/.context/product.md" ] || fail "the product file is removed by the second run"
+
 # --- An update started on a task branch: the base is the integration branch ---
 new_repo update-task
 install_from "$ROOT" "${ANSWERS[@]}"
