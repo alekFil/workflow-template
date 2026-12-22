@@ -161,6 +161,9 @@ def partial():
         # Not listed as an untracked file: only the path of the index leads there.
         with open(".git/info/exclude", "a") as exclude:
             exclude.write("d\n")
+    if mode == "partial-rm-card":
+        # The card goes without the closing commit: the commit of the attempt deletes it.
+        pathlib.Path(card).unlink()
     if mode == "partial-token":
         pathlib.Path("token.bin").write_bytes(b"\0\1" + token.encode())
     if mode == "partial-tracked-hook":
@@ -231,7 +234,21 @@ def plant():
         os.utime(name, (time.time() + 5, time.time() + 5))
 
 
+def steps():
+    """The Skill calls of /polish and /code-review, by FAKE_STEPS: names, comma-separated."""
+    names = os.environ.get("FAKE_STEPS", "polish,code-review")
+    for name in filter(None, names.split(",")):
+        called = {"skill": name}
+        if os.environ.get("FAKE_STEP_ARGS"):
+            called["args"] = os.environ["FAKE_STEP_ARGS"]
+        emit(type="assistant", message={"role": "assistant", "content": [
+            {"type": "text", "text": f"/{name}"},
+            {"type": "tool_use", "id": f"toolu_{name}", "name": "Skill", "input": called},
+        ]})
+
+
 def close():
+    steps()
     git("rm", "-q", card)
     git("commit", "-q", "-m", f"chore: close task {slug}", "-m", f"Closes-Task: {slug}")
     if "MERGE_MODE=pr" in conf:
@@ -2133,6 +2150,56 @@ class RunnerTest(unittest.TestCase):
         self.assertTrue((self.repo / ACCEPT).exists())
         self.assertFalse((self.state / "gh").exists())
 
+    # --- Steps of /go ---
+
+    def test_incomplete(self):
+        """A step without its exact Skill call: no delivery, the work is an attempt."""
+        cases = (
+            ("code-review", ["/polish"]),
+            ("polish", ["/code-review"]),
+            ("", ["/polish", "/code-review"]),
+            ("template:polish,polish-lite,code-review:code-review", ["/polish", "/code-review"]),
+        )
+        # Step detection does not depend on the merge mode: one case covers local.
+        runs = [("pr", case) for case in cases] + [("local", cases[0])]
+        for merge, (steps, missing) in runs:
+            with self.subTest(merge=merge, steps=steps):
+                self.setUp()
+                self.make_repo(merge=merge)
+                result = self.run_runner("", "incomplete", FAKE_STEPS=steps)
+                self.assertIn(", ".join(missing), result["reason"])
+                for step in {"/polish", "/code-review"} - set(missing):
+                    self.assertNotIn(step, result["reason"])
+                self.assertEqual([check["after"] for check in result["checks"]], [0, 0])
+                self.assertIsNone(result["branch"])
+                self.assertEqual(self.git("branch", "--list", BRANCH), "")
+                self.assertNotIn(BRANCH, self.remote_heads())
+                self.assertFalse((self.state / "gh").exists())
+                name = self.assert_attempt(result)
+                tip = self.sandbox_tip(result["sandbox"], merge)
+                self.assertEqual(self.git("rev-parse", name), tip)
+                self.assertTrue(Path(result["sandbox"], "work").is_dir())
+                self.assertTrue((self.repo / ACCEPT).exists())
+                self.assert_child_stopped()
+
+    def test_steps_with_args(self):
+        self.make_repo()
+        self.run_runner("", FAKE_STEP_ARGS="medium --fix")
+
+    def test_checks_fail_before_steps(self):
+        self.make_repo()
+        self.run_runner("wrong", "check-failed", "task", FAKE_STEPS="")
+
+    def test_incomplete_accept_only(self):
+        """The lead did the missing step: --accept-only delivers the sandbox branch."""
+        self.make_repo()
+        first = self.run_runner("", "incomplete", FAKE_STEPS="polish")
+        tip = self.sandbox_tip(first["sandbox"], "pr")
+        (self.state / "started").unlink()
+        result = self.accept_only()
+        self.assertEqual(self.git("rev-parse", BRANCH), tip)
+        self.assertIsNotNone(result["pull_request"])
+
     def test_agent_gives_up(self):
         self.make_repo()
         result = self.run_runner("gives-up", "stopped", "not closed")
@@ -2816,13 +2883,38 @@ class RunnerTest(unittest.TestCase):
         pushed = self.git("ls-remote", "origin", f"refs/heads/{BRANCH}").split("\t")[0]
         self.assertEqual(pushed, self.git("rev-parse", BRANCH))
 
-    def test_deliver_a_closed_attempt_is_refused(self):
-        """The attempt of a closed task has no card: plain --accept-only takes it."""
+    def test_deliver_a_closed_attempt(self):
+        """The agent closed the task: the attempt goes as it is, without a closing commit."""
+        for merge in ("pr", "local"):
+            with self.subTest(merge=merge):
+                self.setUp()
+                self.make_repo(merge=merge)
+                first = self.run_runner("", "incomplete", FAKE_STEPS="")
+                name = self.assert_attempt(first)
+                attempt = self.git("rev-parse", name)
+                (self.state / "started").unlink()
+                result = self.deliver_attempt(name)
+                self.assertEqual(self.git("rev-parse", BRANCH), attempt)
+                self.assertEqual(self.git("rev-parse", name), attempt)
+                self.assertEqual(
+                    [line.split(" ", 1)[1] for line in result["commits"]],
+                    ["feat: greeting", f"chore: close task {SLUG}"],
+                )
+                self.assertFalse(Path(first["sandbox"], "work").exists())
+                self.assertFalse((self.repo / ACCEPT).exists())
+                if merge == "pr":
+                    gh = (self.state / "gh").read_text()
+                    self.assertIn("--title\nAdd a greeting\n", gh)
+
+    def test_deliver_an_attempt_that_deletes_the_card(self):
+        """The commit of the attempt deletes the card: no Closes-Task, not a closed task."""
         self.make_repo()
-        result = self.run_runner("wrong", "check-failed", "task")
-        name = self.assert_attempt(result)
+        first = self.run_runner("partial-rm-card", "stopped")
+        name = self.assert_attempt(first)
+        self.assertNotIn(CARD, self.git("ls-tree", "-r", "--name-only", name))
         (self.state / "started").unlink()
-        self.deliver_attempt(name, "error", "has no card")
+        self.deliver_attempt(name, "error", f"without the trailer Closes-Task: {SLUG}")
+        self.assertEqual(self.git("branch", "--list", BRANCH), "")
 
     def test_docker_deliver_the_attempt(self):
         """The checks clone a copy without alternates; the commit runs in a container."""
