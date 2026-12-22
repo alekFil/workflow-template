@@ -553,8 +553,10 @@ reads the install manifest `.claude/workflow-template/manifest`.
 - Your additions to the workflow live in `.claude/rules/project-workflow.md`: the
   template does not ship this file.
 - The update needs a clean working tree. It commits once on the new branch
-  `feature/workflow-update-<YYYY-MM-DD>`; devmeta profiles commit to the current
-  branch. `--yes` takes the default answers without questions.
+  `feature/workflow-update-<YYYY-MM-DD>` from the integration branch (`main`, `dev`
+  in the `dev` model, `origin/<branch>` with `MERGE_MODE=pr`); a task branch stays
+  as it is. Devmeta profiles commit to the current branch. `--yes` takes the
+  default answers without questions.
 
 ## Commits
 

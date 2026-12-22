@@ -70,14 +70,29 @@ curl -fsSL https://raw.githubusercontent.com/alekFil/workflow-template/main/scri
 | `WT_COMMIT` | initial commit (`y`/`n`) | `n` |
 | `WT_BRANCH_MODEL` | `trunk` or `dev` | `trunk` |
 | `WT_MERGE_MODE` | `local` or `pr` | `local` |
+| `WT_DECISIONS_DIR` | folder of ADRs, relative to the project root | `docs/decisions` |
+| `WT_PRODUCT_FILE` | product file, relative to the project root | `docs/product.md` |
 
 The `contribution` profile always uses `trunk` and `pr`.
+
+`WT_DECISIONS_DIR` and `WT_PRODUCT_FILE` set `DECISIONS_DIR` and `PRODUCT_FILE` of
+`.claude/workflow.conf`; the ADR index and the product file of the template go to
+these paths. An absolute path, a path with `..` and a path outside the project stop
+the installer. `own-oss` takes only `WT_PRODUCT_FILE`: its ADRs live in `code/`.
+`contribution` has neither.
+
+A project with a documentation site generator (`mkdocs.yml`, `zensical.toml`,
+`docusaurus.config.*`, `book.toml`, `docs/conf.py`, `.vitepress/`, `hugo.toml` and
+others) may publish `docs/`. If neither the variables nor `.claude/workflow.conf`
+set the two paths, the installer asks for them with the defaults `docs/decisions`
+and `docs/product.md`; with `--yes` it stops before any change. Without a generator
+the defaults apply without a question.
 
 ### Install into an existing project
 
 The installer keeps the files the project already has: `CLAUDE.md`,
-`.claude/settings.json` and the files in `.context/` and `docs/`; it adds only the
-missing ones. The template `CLAUDE.md` with your values goes to
+`.claude/settings.json`, the files in `.context/`, the ADR folder and the product
+file; it adds only the missing ones. The template `CLAUDE.md` with your values goes to
 `.claude/workflow-template/CLAUDE.md.installed`: carry what you need into your
 `CLAUDE.md`. `WORKFLOW.md` and the template files in `.claude/` are written over.
 
@@ -127,9 +142,16 @@ Put your additions to the workflow into `.claude/rules/project-workflow.md`. The
 template does not ship this file, so the update never touches it.
 
 The update needs a clean working tree. It creates the branch
-`feature/workflow-update-<YYYY-MM-DD>` from the current branch and makes one commit.
-Review the branch and merge it as any task branch. Devmeta profiles commit to the
-current branch. If nothing changed, the update creates no branch and no commit.
+`feature/workflow-update-<YYYY-MM-DD>` from the integration branch and makes one
+commit. The integration branch is `main`, or `dev` in the `dev` branch model when
+`dev` exists; with `MERGE_MODE=pr` and `origin` the base is `origin/<branch>` after
+`git fetch`. The installer reads the workflow files as the base has them; a task
+branch it started on is not changed, and the report names the base. Without the
+integration branch the base is the current branch. If the base tracks a file that
+is ignored and present here, the installer stops before any change: move the file
+away first. Review the branch and merge it as any task branch. Devmeta profiles
+commit to the current branch. If nothing changed, the update creates no branch and
+no commit.
 
 A project installed without the manifest, by an older installer or by hand, is not
 updated: the installer stops, changes nothing and names `--take-over`.
@@ -149,13 +171,16 @@ curl -fsSL https://raw.githubusercontent.com/alekFil/workflow-template/main/scri
 - The paths of the arguments are deleted. A path outside the project, a missing path
   or a path that holds `.claude/workflow.conf` stops the installer before any change.
 - Files that are neither template files nor arguments stay as project files.
-- `CLAUDE.md` and the files in `.context/` and `docs/` stay; missing ones are added.
+- `CLAUDE.md`, the files in `.context/`, the ADR folder and the product file stay;
+  missing ones are added.
 - The values of `.claude/workflow.conf` stay. A key it lacks comes from the `WT_*`
   variable, else the default; without `--yes` the installer asks for it, for the
-  project name and for the languages.
+  project name and for the languages. `DECISIONS_DIR` and `PRODUCT_FILE` follow the
+  rule of the documentation site above.
+- `.context/status.md` of the old workflow leaves git and stays on disk.
 - Git as for the update: a clean tree, the branch
-  `feature/workflow-update-<YYYY-MM-DD>`, one commit. Workflow files hidden from
-  git get no commit; the deleted paths are copied to
+  `feature/workflow-update-<YYYY-MM-DD>` from the integration branch, one commit.
+  Workflow files hidden from git get no commit; the deleted paths are copied to
   `.claude/workflow-template/taken-over/`.
 - After the take-over the project has the manifest and gets the usual update. A
   project with the manifest refuses `--take-over`.
