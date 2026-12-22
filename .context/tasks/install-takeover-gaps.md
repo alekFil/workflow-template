@@ -1,6 +1,6 @@
 ---
 title: "Установка поверх старого workflow: docs/, ветка обновления, свои файлы"
-status: next
+status: in-progress
 priority: 4
 created: 2026-12-21
 milestone: template-base
@@ -111,6 +111,82 @@ into .git or the workflow files»). Карточка такой запрет н�
 `.context/decisions`. Ошибка только для путей из раздела «Место ADR и продукта»
 (абсолютный, с `..`, вне проекта). Можно запретить `.git` и пути, которыми владеет
 шаблон (`.claude/`, `CLAUDE.md`, `WORKFLOW.md`), но не `.context/`.
+
+## Plan
+
+### Context
+
+Прогон 1 сделал задачу на этой ветке (коммиты `155d68e`, `9bc3c6a`, `276ca1f`).
+Ошибка прогона одна: `check_rel_path` в `scripts/install.sh` отклоняет любой путь в
+`.context/`. План разрешает `.context/` как место ADR и продукта и закрывает
+следствие: `scripts/uninstall.sh` удаляет `.context/` целиком вместе с ADR.
+Depends on: –
+
+### What to implement
+
+1. `check_rel_path`: путь в `.context/` допустим. Ошибка остается для `.git`,
+   `.claude`, `CLAUDE.md`, `WORKFLOW.md` и для путей шаблона в `.context/`:
+   `.context` целиком, `.context/tasks`, `.context/notes`, `.context/history`,
+   `.context/discussions` и пути под ними, `.context/blueprint.md`,
+   `.context/status.md`. Текст ошибки называет переменную и запрещенные места.
+2. `scripts/uninstall.sh`: ADR и продукт из `DOC_PATHS` внутри `.context/`
+   остаются. Если такой путь есть, скрипт не удаляет `.context/` целиком. Он
+   удаляет все в `.context/`, кроме `DOC_PATHS` и папок на пути к ним, потом
+   пустые папки. Файлы не покидают проект, повторный запуск безопасен. Список
+   «Will be removed» говорит, что `.context/` уходит без них.
+3. `take_over`: после `settle_docs_paths` и до любого изменения старый путь
+   (`OLD_RELS`), который равен `DECISIONS_DIR` или `PRODUCT_FILE`, содержит их или
+   лежит в них, – ошибка. Ошибка называет путь. Иначе `take_over` удалил бы ADR
+   проекта, а `copy_docs` вернул бы только индекс шаблона.
+4. Тесты: `.context/decisions` и `.context/product.md` при `--yes` (сценарий 2) и
+   при `--take-over`; запрещенные пути `.context`, `.context/tasks/adr`,
+   `.context/notes`, `.context/history/adr`, `.context/discussions`,
+   `.context/blueprint.md`, `.context/status.md`; `--take-over .context` с
+   `WT_DECISIONS_DIR=.context/decisions` – ошибка, проект не изменился;
+   `uninstall.sh` дважды оставляет `.context/decisions/` (индекс и один ADR) и
+   `.context/product.md`.
+5. Документы: `INSTALL.md`, `SETUP.md` – `.context/` допустим, перечень
+   запрещенных мест; при скрытых файлах (`.git/info/exclude`) место в `.context/`
+   тоже скрыто от git. `SETUP.md`, раздел удаления: ADR и продукт в `.context/`
+   остаются.
+
+### Files
+
+Edit:
+
+- `scripts/install.sh` – пункты 1 и 3
+- `scripts/uninstall.sh` – пункт 2
+- `scripts/tests/install-agent.sh` – пути в `.context/`
+- `scripts/tests/install-update.sh` – `uninstall.sh` с ADR в `.context/`
+- `INSTALL.md`, `SETUP.md` – описание переменных; `SETUP.md` – раздел удаления
+
+### Constraints
+
+- Ни одна ошибка пути не меняет проект.
+- `template/` сохраняет плейсхолдеры.
+- Существующие тесты не ослабляются: из списка ошибочных путей уходит только
+  `.context/adr`, он становится допустимым.
+
+### Verification
+
+- `RUNNER_CHECK` из `.claude/workflow.conf` проходит.
+- `WT_DECISIONS_DIR=.context/decisions WT_PRODUCT_FILE=.context/product.md` с
+  `--yes`: файлы по этим путям, `workflow.conf` содержит оба пути, `docs/` нет.
+- То же с `--take-over --yes` на проекте с `zensical.toml`.
+- Каждый запрещенный путь в `.context/` дает ошибку с именем переменной, проект не
+  изменился.
+- `--take-over .context` с `WT_DECISIONS_DIR=.context/decisions` – ошибка, проект
+  не изменился.
+- `uninstall.sh` после такой установки: `.context/decisions/README.md` и
+  `.context/product.md` на диске, остальное `.context/` удалено.
+- `bash -n scripts/install.sh scripts/uninstall.sh`.
+
+### Changes along the way
+
+- `/check-plan`: 5 замечаний приняты. `uninstall.sh` удаляет `.context/` вокруг ADR,
+  а не переносит их во временную папку: прерванный запуск не теряет файлы.
+  `--take-over` со старым путем, который пересекает место ADR или продукта, –
+  ошибка. Документы называют скрытие `.context/` при скрытых файлах.
 
 ## Решения владельца
 
