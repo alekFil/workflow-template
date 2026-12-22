@@ -75,6 +75,7 @@ Rules in `.claude/rules/` load automatically:
 - `branching.md` – branch model and merge mode
 - `profiles.md` – where code and context live: project, own OSS, contribution
 - `skill-boundaries.md` – a skill does not run its neighbor automatically
+- `reporting.md` – «done» only after a check, numbers add up, promises recorded
 - `text-conventions.md`, `markdown-conventions.md`, `technical-text-style.md` – text
   and markup
 

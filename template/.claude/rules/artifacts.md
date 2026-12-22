@@ -18,7 +18,8 @@ belongs to one class:
 ## Where things live
 
 - `<PRODUCT_FILE>` – what the product is and why: purpose, users, principles,
-  non-goals, product boundary. Only the owner edits it.
+  non-goals, product boundary. Only the owner decides its content: the agent
+  writes an edit only after the owner's «yes» to the shown text.
 - `<DECISIONS_DIR>/` – ADRs, one file each, and the generated `README.md` index.
 - `<TASKS_DIR>/<slug>.md` – task cards.
 - `<TASKS_DIR>/<slug>.accept.sh` – optional acceptance script of one task for the

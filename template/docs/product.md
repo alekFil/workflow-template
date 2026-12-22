@@ -1,7 +1,8 @@
 # {PROJECT_NAME} – product
 
 What the product is and why. How it is built – `.context/blueprint.md`.
-Only the owner edits this file; the agent proposes edits.
+Only the owner decides this file; the agent writes an edit after the owner's «yes»
+to the shown text.
 
 ## Purpose
 

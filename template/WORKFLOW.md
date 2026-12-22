@@ -577,7 +577,7 @@ Profiles below and `.claude/workflow.conf`.
 | File                         | Purpose                                                                           |
 | ---------------------------- | --------------------------------------------------------------------------------- |
 | `CLAUDE.md`                  | Instructions for Claude                                                           |
-| `docs/product.md`            | What the product is: purpose, users, non-goals, boundary – yours to edit          |
+| `docs/product.md`            | What the product is: purpose, users, non-goals, boundary – yours to decide        |
 | `docs/decisions/`            | ADRs, one file each; `README.md` is a generated index                             |
 | `.context/blueprint.md`      | How the system is built                                                           |
 | `.context/tasks/`            | Task cards; the plan of a task lives in its card                                  |
