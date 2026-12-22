@@ -63,6 +63,9 @@ period.
 - for each run that is not `finished`: the task and the `reason`; for `check-failed`
   the failed lines of `check-task-after.log` next to `result.json`;
 - the sum of `cost_usd`;
+- flaky tests: the tests that the `report` of the runs names under «Flaky tests»,
+  and the cards about a flaky test opened in the period. A test counts once, with the
+  number of runs that name it;
 - fixes of the lead: commits of the task in the integration branch (`Task: <slug>`,
   `Closes-Task: <slug>`) whose subject is not in the `commits` of a `finished` run,
   and every task closed after a run that was not `finished`. A task closed by a
@@ -89,6 +92,7 @@ headings below are an example.
 - карточки: открыто N, закрыто N, открыты дольше 30 дней: N
 - проверки: тестов N (N с), `run/checks/` N (репетиция N мин) – было N, N
 - прогоны Runner: N, finished N, check-failed N, другие N; стоимость $N
+- нестабильные тесты: N (<тест> – N прогонов) – было N
 - правки лидера после прогона: N
 
 ### Выводы

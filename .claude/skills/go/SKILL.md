@@ -115,14 +115,36 @@ Stop, describe the problem and options, wait for the owner:
   and pushes the branch, the owner runs it;
 - an action that is destructive or hard to reverse outside the task branch.
 
+## Time is not a reason
+
+- Never skip a step of the chain (`/check-plan`, `/polish`, `/code-review`) or a
+  required command of the project (`CLAUDE.md`: generation, migrations, linters) to
+  save time. A previous run that hit the time limit changes nothing.
+- When time runs out, the run stops; a stop by the time limit is allowed, a skipped
+  step is not. You do not know how much time is left: commit early – the plan right
+  after `/check-plan`, the code after each finished step.
+- Never deviate from a requirement of the card and never weaken the threshold of
+  your own test. A requirement you cannot meet, or one that contradicts the code,
+  goes into the report under "Deviations from the card".
+- A test that failed and passed on a rerun is flaky. Name it in the report with the
+  output of its failure. Never rerun the suite until it passes.
+
 ## Report
 
 In the communication language (`CLAUDE.md` → Language), by
 `.claude/rules/technical-text-style.md` when the language is Russian:
 
+- "Deviations from the card" – the first line of the report when there is one: the
+  requirement, why it is not met, what was done instead;
 - what was done, with the branch, the commits and where they went (merged or pull
   request);
-- verification: what ran and passed, what was not run and why;
+- verification: what ran and passed, what was not run and why. "Not run" never holds
+  a step of the chain or a required command of the project: if one did not run, the
+  run is not complete, and the first line of the report says so;
+- "Flaky tests" – each test that failed and passed on a rerun, with the output of the
+  failure, or "none";
+- a risk names the steps, the expected and the actual behaviour; a risk without them
+  is not reported;
 - "Decided without you" – decisions taken by the rule above, or "none";
 - ADR candidates, or "none";
 - what remains for the owner: push, release, review, steps outside this machine.
