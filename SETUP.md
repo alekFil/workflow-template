@@ -143,6 +143,7 @@ The template is the reference: the update replaces whole files.
 | `CLAUDE.md` | not changed; the update prints the diff of the template `CLAUDE.md` |
 | `.claude/workflow.conf` | your values stay; for a new key the update asks, the default is the template value |
 | `.gitignore` | the template block is updated in place |
+| `.claude/settings.json` | your keys stay; the update adds the handoff hook and `autoCompactWindow`, if the key is missing; no file – the update creates it |
 | `.context/`, `docs/`, other files of `.claude/` | not changed |
 
 Put your additions to the workflow into `.claude/rules/project-workflow.md`. The
@@ -158,7 +159,10 @@ integration branch the base is the current branch. If the base tracks a file tha
 is ignored and present here, the installer stops before any change: move the file
 away first. Review the branch and merge it as any task branch. Devmeta profiles
 commit to the current branch. If nothing changed, the update creates no branch and
-no commit.
+no commit. A missing handoff hook or `autoCompactWindow` in `.claude/settings.json`
+is a change. If `.claude/settings.json` is a symlink or not JSON, or `python3` is
+missing, the file stays, and the report asks you to add the hook by hand
+(`WORKFLOW.md`, "Handoff after compaction").
 
 A project installed without the manifest, by an older installer or by hand, is not
 updated: the installer stops, changes nothing and names `--take-over`.
@@ -186,6 +190,8 @@ curl -fsSL https://raw.githubusercontent.com/alekFil/workflow-template/main/scri
   project name and for the languages. `DECISIONS_DIR` and `PRODUCT_FILE` follow the
   rule of the documentation site above.
 - `.context/status.md` of the old workflow leaves git and stays on disk.
+- `.claude/settings.json` gets the handoff hook and `autoCompactWindow`, as in the
+  update.
 - Git as for the update: a clean tree, the branch
   `feature/workflow-update-<YYYY-MM-DD>` from the integration branch, one commit.
   Workflow files hidden from git get no commit; the deleted paths are copied to
@@ -212,6 +218,13 @@ without `.claude/workflow.conf` keeps a `.context/` that has no workflow places.
 With the install manifest the script removes from `.claude/` only the files the
 template installed, the manifest and `workflow.conf`. Your own files in `.claude/` stay,
 and the script lists them. Without the manifest it removes the whole `.claude/`.
+
+`.claude/settings.json` that the installer created and nobody changed is removed.
+From any other `.claude/settings.json` the script removes the handoff hook and
+`autoCompactWindow`, if the installer added the key and the value is still 400 000;
+your keys stay. A project installed before the manifest recorded the key keeps
+`autoCompactWindow`. A symlink, a file that is not JSON or a missing `python3` leave
+the file as is: remove the hook by hand.
 
 ---
 

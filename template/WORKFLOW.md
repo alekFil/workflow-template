@@ -586,7 +586,9 @@ so a threshold of 100 000 compacts too often. To change the threshold, edit the
 value in `.claude/settings.json` of the project; `~/.claude/settings.json` sets it
 for all your projects, and the project file wins. If the project had its own
 `.claude/settings.json`, the installer kept its keys, added the hook and added
-`autoCompactWindow` only if it was missing.
+`autoCompactWindow` only if it was missing. The update (`workflow.sh update`) and
+`install.sh --take-over` do the same. `uninstall.sh` removes the hook and the
+threshold the installer added, if its value is still 400 000; your keys stay.
 
 ```json
 {
