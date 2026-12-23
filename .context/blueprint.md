@@ -42,7 +42,7 @@
 - `scripts/install.sh`, `scripts/uninstall.sh` – установка и удаление.
 - `scripts/tests/` – тесты установщика, Runner и хука передачи. В
   `.claude/workflow.conf` ключ `KEPT_CHECKS` пустой: сохраненные проверки лежат в
-  `test_runner.py` среди других тестов.
+  `scripts/tests/` среди других тестов, `RUNNER_CHECK` запускает все файлы.
 
 ### 2.2 Шаблонный слой
 
@@ -63,8 +63,9 @@
   `disable-model-invocation: true`.
   Исключение – `lead`: Claude запускает его сам только при `LEAD=auto`, git он
   меняет только после «да» владельца.
-- `.claude/scripts/workflow.sh` – `tasks`, `roadmap`, `done`, `adr-index`, `bootstrap`;
-  для pull request – `hosting`, `merge-state`, `watch-merge`, `finish-merge`.
+- `.claude/scripts/workflow.sh` – `tasks`, `roadmap`, `done`, `adr-index`, `bootstrap`,
+  `update`, `accept-ok`; для pull request – `hosting`, `merge-state`, `watch-merge`,
+  `finish-merge`.
 - `.claude/scripts/runner.py` – выполняет одну карточку через `/go` в песочнице,
   проводит приемку и возвращает ветку задачи. При `RUNNER_ISOLATION=docker` агент и
   каждая проверка работают в своих контейнерах Docker. Агент входит по токену
@@ -103,16 +104,19 @@
 4. Devmeta: `code/` в `.gitignore`, `workflow.sh bootstrap` клонирует код, добавляет
    `upstream`, ставит хук против утечки.
 5. Модель `dev` в профиле `project`: создает ветку `dev` после первого коммита.
-7. `.claude/settings.json`: новый файл получает хук передачи,
-   `"autoCompactWindow": 400000` и `attribution`, если владелец скрыл ассистента.
-   В свой файл проекта установщик добавляет хук, а `autoCompactWindow` – только при
-   отсутствии ключа. Без `python3` файл не меняется.
 6. Место ADR и продукта: `WT_DECISIONS_DIR` и `WT_PRODUCT_FILE`, по умолчанию
    `docs/decisions` и `docs/product.md`. Если в проекте есть генератор сайта
    документации (`mkdocs.yml`, `zensical.toml` и другие), установщик спрашивает оба
    пути. С `--yes` установщик останавливается до любого изменения. Путь в
    `.context/` допустим, кроме папок и файлов workflow: `tasks`, `notes`,
    `history`, `discussions`, `blueprint.md`, `status.md`.
+7. `.claude/settings.json`: новый файл получает хук передачи,
+   `"autoCompactWindow": 400000` и `attribution`, если владелец скрыл ассистента.
+   В свой файл проекта установщик добавляет хук, а `autoCompactWindow` – только при
+   отсутствии ключа. Так же работают обновление и `--take-over`. Строка манифеста
+   `installer-key autoCompactWindow` отмечает порог, который добавила установка.
+   Для ссылки, файла не JSON и без `python3` файл не меняется, сводка просит
+   добавить хук вручную.
 
 Обновление по манифесту и `--take-over` создают `feature/workflow-update-<дата>` от
 ветки интеграции: `main`, `dev` в модели `dev`, `origin/<ветка>` при
@@ -123,6 +127,9 @@
 `scripts/uninstall.sh` удаляет `.claude/`, `.context/`, `CLAUDE.md`, `WORKFLOW.md`
 и блоки шаблона в `.gitignore` и `.git/info/exclude`. ADR и продукт сохраняет.
 Если они лежат в `.context/`, скрипт удаляет остальное содержимое `.context/`.
+Из `.claude/settings.json` скрипт убирает хук передачи, а `autoCompactWindow` – по
+строке `installer-key`, если значение 400 000. Ключи проекта остаются. Файл
+установки скрипт удаляет, если в нем не осталось других ключей.
 
 ## 3. Потоки использования
 
@@ -168,6 +175,7 @@ Docker, ~/.config/workflow-runner/claude-token → runner.py (RUNNER_ISOLATION=d
 .claude/runner/Dockerfile → runner.py (образ без RUNNER_IMAGE)
 RUNNER_NETWORK, RUNNER_ALLOW_HOSTS, HTTPS_PROXY → прокси запуска в runner.py
 scripts/install.sh → template/, workflow.sh bootstrap, session-handoff.py --settings
+манифест (installer, installer-key) → scripts/uninstall.sh → .claude/settings.json
 .claude/settings.json → session-handoff.py → CLAUDE.md, .context/notes/handoff.md
 KEPT_CHECKS в workflow.conf базы → runner.py
 ```
