@@ -43,6 +43,8 @@ done
 # the project's own files there stay. Without it (an older installation) the whole
 # .claude/ goes, as before.
 MANIFEST=".claude/workflow-template/manifest"
+SETTINGS=".claude/settings.json"
+SETTINGS_BY_INSTALLER=false
 TO_DELETE=()
 TEMPLATE_FILES=()
 if [ -f "$MANIFEST" ]; then
@@ -50,7 +52,9 @@ if [ -f "$MANIFEST" ]; then
         case "$kind" in
             file) ;;
             # A file the installer created: removed only if nobody changed it.
-            installer) [ -f "$path" ] && [ "$(git hash-object -- "$path")" = "$hash" ] || continue ;;
+            installer)
+                [ "$path" = "$SETTINGS" ] && SETTINGS_BY_INSTALLER=true
+                [ -f "$path" ] && [ "$(git hash-object -- "$path")" = "$hash" ] || continue ;;
             *) continue ;;
         esac
         [ "$path" = "WORKFLOW.md" ] && continue
@@ -60,6 +64,78 @@ if [ -f "$MANIFEST" ]; then
     [ -f ".claude/workflow.conf" ] && TO_DELETE+=(".claude/workflow.conf")
 else
     [ -d ".claude" ] && TO_DELETE+=(".claude/")
+fi
+
+# .claude/settings.json that stays: the handoff hook leaves it, and
+# "autoCompactWindow" if the installer added it (the manifest line "installer-key")
+# and the value is still 400000. The keys of the project stay. The cleaned copy is
+# written now and applied after the confirmation. SETTINGS_ACTION: clean, delete (the
+# installer's file has nothing else), manual (a symlink, not JSON, no python3) or
+# empty (nothing to remove).
+SETTINGS_ACTION=""
+SETTINGS_TMP=""
+if [ -f "$MANIFEST" ] && { [ -e "$SETTINGS" ] || [ -L "$SETTINGS" ]; } \
+    && [[ " ${TEMPLATE_FILES[*]} " != *" $SETTINGS "* ]]; then
+    if [ -L "$SETTINGS" ] || [ ! -f "$SETTINGS" ] || ! command -v python3 >/dev/null 2>&1; then
+        SETTINGS_ACTION=manual
+    else
+        WINDOW=false
+        grep -qxF "installer-key autoCompactWindow $SETTINGS" "$MANIFEST" && WINDOW=true
+        SETTINGS_TMP=$(mktemp "${TMPDIR:-/tmp}/wt-settings-XXXXXX")
+        trap 'rm -f "$SETTINGS_TMP"' EXIT
+        # Inline, not session-handoff.py: the project may have an older copy of it.
+        SETTINGS_ACTION=$(python3 - "$SETTINGS" "$SETTINGS_TMP" "$WINDOW" "$SETTINGS_BY_INSTALLER" <<'PY'
+import json
+import sys
+
+SCRIPT = ".claude/scripts/session-handoff.py"
+COMPACT_WINDOW = 400_000
+path, out = sys.argv[1], sys.argv[2]
+window, by_installer = sys.argv[3] == "true", sys.argv[4] == "true"
+try:
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+except (OSError, ValueError):
+    sys.exit(1)
+if not isinstance(data, dict):
+    sys.exit(1)
+before = json.dumps(data)
+
+
+def handoff(hook):
+    return isinstance(hook, dict) and SCRIPT in str(hook.get("command", ""))
+
+
+hooks = data.get("hooks")
+if isinstance(hooks, dict) and isinstance(hooks.get("SessionStart"), list):
+    entries = []
+    for entry in hooks["SessionStart"]:
+        if isinstance(entry, dict) and isinstance(entry.get("hooks"), list):
+            kept = [hook for hook in entry["hooks"] if not handoff(hook)]
+            if entry["hooks"] and not kept:
+                continue
+            entry = dict(entry, hooks=kept)
+        entries.append(entry)
+    if entries:
+        hooks["SessionStart"] = entries
+    else:
+        del hooks["SessionStart"]
+    if not hooks:
+        del data["hooks"]
+value = data.get("autoCompactWindow")
+if window and type(value) is int and value == COMPACT_WINDOW:
+    del data["autoCompactWindow"]
+if json.dumps(data) == before:
+    sys.exit(0)
+if by_installer and not data:
+    print("delete")
+    sys.exit(0)
+with open(out, "w", encoding="utf-8") as f:
+    f.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+print("clean")
+PY
+        ) || SETTINGS_ACTION=manual
+    fi
 fi
 # ADRs or the product file inside .context/ stay: .context/ goes around them.
 CONTEXT_KEEP=()
@@ -93,6 +169,8 @@ for item in "${TO_DELETE[@]}"; do
     echo "  $item"
 done
 [ ${#TEMPLATE_FILES[@]} -gt 0 ] && echo "  ${#TEMPLATE_FILES[@]} template files in .claude/ (from the install manifest)"
+[ "$SETTINGS_ACTION" = clean ] && echo "  the handoff hook and the threshold of the installer from $SETTINGS (its other keys stay)"
+[ "$SETTINGS_ACTION" = delete ] && echo "  $SETTINGS (the installer created it; nothing else is left in it)"
 [ ${#CONTEXT_KEEP[@]} -gt 0 ] && echo "  .context/ except the project documents: ${CONTEXT_KEEP[*]}"
 [ -f ".gitignore" ] && echo ""
 [ -f ".gitignore" ] && echo "The # workflow-template block will be removed from .gitignore."
@@ -120,6 +198,13 @@ if [ ${#CONTEXT_KEEP[@]} -gt 0 ]; then
     find .context -mindepth 1 -depth -type d -empty "${KEEP_ARGS[@]}" -delete
 fi
 
+# .claude/settings.json before the manifest goes: an interrupted run still knows
+# whose threshold it is on the next run.
+case "$SETTINGS_ACTION" in
+    clean) cat "$SETTINGS_TMP" > "$SETTINGS" ;;
+    delete) rm -f "$SETTINGS" ;;
+esac
+
 # Remove files and directories
 for item in "${TEMPLATE_FILES[@]}" "${TO_DELETE[@]}"; do
     rm -rf "$item"
@@ -138,6 +223,10 @@ if [ -f ".git/info/exclude" ]; then
 fi
 
 echo -e "${GREEN}Done.${NC} Assistant files removed."
+if [ "$SETTINGS_ACTION" = manual ]; then
+    echo -e "${YELLOW}Note:${NC} $SETTINGS is not changed (a symlink, not JSON, or no python3)."
+    echo "Remove the SessionStart hook that runs .claude/scripts/session-handoff.py by hand."
+fi
 if [ -d ".claude" ]; then
     echo "Kept in .claude/ – files the template did not install:"
     find .claude -type f | LC_ALL=C sort | sed 's/^/  /'

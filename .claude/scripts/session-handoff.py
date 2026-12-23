@@ -16,8 +16,9 @@ adds the hook and "autoCompactWindow" to the settings file. A missing file is
 created; with --hide-commits it also hides the assistant from commits. The keys of
 an existing file stay: the hook is added if no SessionStart hook runs this script,
 "autoCompactWindow" only if the key is missing. The file is written only when it
-changes. Exit code 1: the file is not a JSON object of the expected shape, nothing
-is changed.
+changes. It prints what it added, one per line: "hook", "autoCompactWindow". Exit
+code 1: the file is not a JSON object of the expected shape, nothing is changed and
+nothing is printed.
 """
 
 import json
@@ -94,10 +95,13 @@ def hook():
 
 
 def merged(data):
-    """`data` with the hook and the threshold, or None when its shape is unexpected."""
+    """`data` with the hook and the threshold, and the list of what was added; None
+    when the shape of `data` is unexpected."""
     if not isinstance(data, dict):
         return None
-    data.setdefault("autoCompactWindow", COMPACT_WINDOW)
+    add_window = "autoCompactWindow" not in data
+    if add_window:
+        data["autoCompactWindow"] = COMPACT_WINDOW
     hooks = data.setdefault("hooks", {})
     entries = hooks.setdefault("SessionStart", []) if isinstance(hooks, dict) else None
     if not isinstance(entries, list):
@@ -110,7 +114,8 @@ def merged(data):
     )
     if not has_hook:
         entries.append(json.loads(json.dumps(HOOK_ENTRY)))
-    return data
+    added = [part for part, done in (("hook", not has_hook), ("autoCompactWindow", add_window)) if done]
+    return data, added
 
 
 def install_settings(path, hide_commits):
@@ -121,17 +126,20 @@ def install_settings(path, hide_commits):
     except (OSError, ValueError):
         return 1
     if not exists:
-        new = merged({"attribution": dict(NO_ATTRIBUTION)} if hide_commits else {})
+        result = merged({"attribution": dict(NO_ATTRIBUTION)} if hide_commits else {})
     else:
-        new = merged(json.loads(json.dumps(old)))
-    if new is None:
+        result = merged(json.loads(json.dumps(old)))
+    if result is None:
         return 1
+    new, added = result
     if exists and new == old:
         return 0
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(new, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     os.replace(tmp, path)
+    for part in added:
+        print(part)
     return 0
 
 
