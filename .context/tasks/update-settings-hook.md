@@ -82,12 +82,14 @@ milestone: factory-remote
 ## Plan
 
 ### Context
+
 `install.sh` добавляет хук `SessionStart` и `autoCompactWindow` только в новую
 установку. Обновление, `--take-over` и `uninstall.sh` о них не знают.
 Depends on: `lead-handoff-hook` (скрипт `session-handoff.py`, режим `--settings`).
 Data volume: –
 
 ### What to implement
+
 1. `session-handoff.py --settings` печатает в stdout, что добавил: строку `hook`
    и строку `autoCompactWindow`, каждую при добавлении. Вывод идет только после
    успешной записи; при коде 1 вывод пуст. Код возврата прежний.
@@ -118,6 +120,7 @@ Data volume: –
 7. Тесты и документы.
 
 ### Files
+
 Edit:
 - `template/.claude/scripts/session-handoff.py`, `.claude/scripts/session-handoff.py` –
   вывод добавленных частей (две копии одинаковые)
@@ -135,12 +138,14 @@ Edit:
   take-over, удаление
 
 ### Constraints
+
 - Ключи проекта не меняются; `.claude/settings.local.json` не трогаем.
 - Новая установка ведет себя как сейчас.
 - `uninstall.sh` не делает коммит.
 - `.context/blueprint.md` – курируемый файл: правка только в отчете как предложение.
 
 ### Verification
+
 - `bash scripts/tests/install-update.sh`, `install-agent.sh`, `install-takeover.sh`,
   `install-docs.sh` проходят.
 - `python3 scripts/tests/test_session_handoff.py` проходит.
@@ -156,3 +161,15 @@ Edit:
 - Полный `RUNNER_CHECK` из `.claude/workflow.conf` проходит.
 
 ### Changes along the way
+
+- Запись порога в манифесте: `installer-key autoCompactWindow .claude/settings.json`.
+  Старый `uninstall.sh` пропускает строку с неизвестным видом.
+- `uninstall.sh` удаляет файл установщика, если после чистки в нем нет ключей.
+- Новая установка использует `plan_settings` и `apply_settings`, как обновление: одно
+  правило строк манифеста для `.claude/settings.json`.
+- `manifest_hash` получил второй аргумент – вид строки (`file` или `installer`).
+- Тест `test_uninstall_knows_the_hook` сверяет путь скрипта и порог встроенного Python
+  `uninstall.sh` с `session-handoff.py`.
+- Обновление, у которого единственное изменение – хук в `.claude/settings.json`,
+  а git игнорирует этот файл, пишет файл и «Nothing to update» без ветки: коммиту
+  нечего взять (находка `/code-review`).
