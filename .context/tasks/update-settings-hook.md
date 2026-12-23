@@ -1,6 +1,6 @@
 ---
 title: "Хук передачи и порог сжатия при обновлении и take-over"
-status: next
+status: in-progress
 priority: 11
 created: 2026-12-22
 milestone: factory-remote
@@ -78,3 +78,81 @@ milestone: factory-remote
 ## Оценка
 
 1 часть, Runner около 40 мин, 1 слияние у владельца.
+
+## Plan
+
+### Context
+`install.sh` добавляет хук `SessionStart` и `autoCompactWindow` только в новую
+установку. Обновление, `--take-over` и `uninstall.sh` о них не знают.
+Depends on: `lead-handoff-hook` (скрипт `session-handoff.py`, режим `--settings`).
+Data volume: –
+
+### What to implement
+1. `session-handoff.py --settings` печатает в stdout, что добавил: строку `hook`
+   и строку `autoCompactWindow`, каждую при добавлении. Вывод идет только после
+   успешной записи; при коде 1 вывод пуст. Код возврата прежний.
+2. Запись в манифесте: строка `installer-key autoCompactWindow .claude/settings.json`.
+   Новая установка пишет ее, если скрипт напечатал `autoCompactWindow`. Новая
+   установка перехватывает stdout скрипта: в ее выводе нет строк `hook` и
+   `autoCompactWindow`.
+3. `install.sh`, функция `plan_settings`: копия `.claude/settings.json` во временной
+   папке, скрипт шаблона `--settings` на копии. Результат: `changed`, `same` или
+   `manual` (ссылка, не обычный файл, нет `python3`, код 1). Строки манифеста:
+   - `installer <hash>` – если файла не было, или старый хеш установщика совпадает с
+     текущим файлом; иначе старая строка остается;
+   - `installer-key` – из старого манифеста или если скрипт добавил порог.
+4. Обновление: `plan_settings` до проверки «Nothing to update»; `changed` – это
+   изменение. Применение копирует файл до манифеста. Сводка называет изменение или
+   печатает заметку `manual`, как новая установка. При `manual` ветка «Nothing to
+   update» тоже печатает заметку.
+5. `--take-over`: то же, старого манифеста нет. Если `.claude/settings.json` лежит
+   внутри старого пути из аргументов, `plan_settings` начинает с «файла нет».
+6. `uninstall.sh`: встроенный `python3` (скрипт проекта может быть старым) убирает
+   записи хука, чья команда содержит `.claude/scripts/session-handoff.py`, пустые
+   `SessionStart` и `hooks`; `autoCompactWindow` – при записи `installer-key` и
+   значении 400 000. Неизмененный файл установщика удаляется целиком, как сейчас.
+   Файл установщика, пустой после чистки, тоже удаляется. Список «Will be removed»
+   называет чистку. Ссылка, не-JSON файл или нет `python3` – файл остается, вывод
+   говорит убрать хук вручную. Чистка идет до цикла `rm -rf`, то есть до удаления
+   манифеста: прерванный запуск повторяется с той же записью `installer-key`.
+7. Тесты и документы.
+
+### Files
+Edit:
+- `template/.claude/scripts/session-handoff.py`, `.claude/scripts/session-handoff.py` –
+  вывод добавленных частей (две копии одинаковые)
+- `scripts/install.sh` – `plan_settings`, обновление, `--take-over`, манифест новой
+  установки
+- `scripts/uninstall.sh` – чистка `.claude/settings.json`
+- `scripts/tests/test_session_handoff.py` – вывод `--settings`
+- `scripts/tests/install-update.sh` – обновление без хука, «Nothing to update»,
+  манифест, `uninstall.sh` с дополненным файлом, своим порогом, без записи
+- `scripts/tests/install-takeover.sh` – take-over добавляет хук, не JSON остается,
+  `.claude/settings.json` внутри старого пути
+- `scripts/tests/install-agent.sh` – строка `installer-key` новой установки, нет ее при
+  своем пороге, нет строк скрипта в выводе
+- `template/WORKFLOW.md` («Handoff after compaction»), `SETUP.md` – обновление,
+  take-over, удаление
+
+### Constraints
+- Ключи проекта не меняются; `.claude/settings.local.json` не трогаем.
+- Новая установка ведет себя как сейчас.
+- `uninstall.sh` не делает коммит.
+- `.context/blueprint.md` – курируемый файл: правка только в отчете как предложение.
+
+### Verification
+- `bash scripts/tests/install-update.sh`, `install-agent.sh`, `install-takeover.sh`,
+  `install-docs.sh` проходят.
+- `python3 scripts/tests/test_session_handoff.py` проходит.
+- Тесты называют случаи:
+  - обновление без других изменений и без хука делает коммит на ветке обновления;
+  - повторное обновление пишет «Nothing to update» и не создает ветку;
+  - обновление без изменений с не-JSON файлом пишет заметку `manual`;
+  - `uninstall.sh` не трогает измененный проектом `autoCompactWindow`;
+  - `uninstall.sh` убирает хук у проекта без записи `installer-key`, порог остается;
+  - `uninstall.sh` чистит файл установки, дополненный проектом, ключи проекта
+    остаются;
+  - вывод `--settings` пуст при коде 1.
+- Полный `RUNNER_CHECK` из `.claude/workflow.conf` проходит.
+
+### Changes along the way
