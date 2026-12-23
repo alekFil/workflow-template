@@ -269,10 +269,96 @@ write_manifest() {
 
 # A value from the manifest: "answer <KEY> <value>".
 manifest_answer() { sed -n "s/^answer $1 //p" "$MANIFEST" | head -1; }
-# The hash of a template file in the manifest, empty if the file is not there.
+# manifest_hash <path> [<kind>]: the hash of a file in the manifest, empty if the file
+# is not there. Kind: file (a template file, the default) or installer.
 manifest_hash() {
-    awk -v p="$1" '$1 == "file" { h = $2; sub(/^file [^ ]+ /, ""); if ($0 == p) { print h; exit } }' "$MANIFEST"
+    [ -f "$MANIFEST" ] || return 0
+    awk -v p="$1" -v k="${2:-file}" '$1 == k { h = $2; sub(/^[^ ]+ [^ ]+ /, ""); if ($0 == p) { print h; exit } }' "$MANIFEST"
 }
+# .claude/settings.json: the SessionStart handoff hook and the compaction threshold
+# (WORKFLOW.md, "Handoff after compaction"). The manifest line "installer <hash>
+# <file>" marks a file the installer created; "installer-key autoCompactWindow
+# <file>" marks the threshold the installer added, so uninstall.sh removes only its own.
+SETTINGS_FILE=".claude/settings.json"
+WINDOW_LINE="installer-key autoCompactWindow $SETTINGS_FILE"
+
+# plan_settings [--hide-commits] [<old path>...]: the hook and the threshold for the
+# installation, the update and the take-over. The template script merges them into a
+# copy, $SETTINGS_NEW; the keys of the project stay. A settings file inside an old
+# path of --take-over is deleted, so the plan starts without it. Sets:
+#   SETTINGS        changed (apply the copy), same, or manual (a symlink, not a
+#                   regular file, not JSON or no python3: the file stays)
+#   SETTINGS_ADDED  what the script added, one per line: hook, autoCompactWindow
+#   SETTINGS_LINES  the manifest lines of the file
+plan_settings() {
+    local hide=() old_h
+    if [ "${1:-}" = --hide-commits ]; then hide=(--hide-commits); shift; fi
+    SETTINGS_ADDED=""
+    old_h=$(manifest_hash "$SETTINGS_FILE" installer)
+    SETTINGS_LINES="${old_h:+installer $old_h $SETTINGS_FILE}"
+    merge_settings "${hide[@]}" "$old_h" "$@"
+    # The threshold: kept from the manifest, or the script added it.
+    if { [ -f "$MANIFEST" ] && grep -qxF "$WINDOW_LINE" "$MANIFEST"; } \
+        || grep -qx autoCompactWindow <<< "$SETTINGS_ADDED"; then
+        SETTINGS_LINES+="${SETTINGS_LINES:+$'\n'}$WINDOW_LINE"
+    fi
+    true
+}
+# merge_settings [--hide-commits] <installer hash> [<old path>...]: the part of
+# plan_settings that runs the script.
+merge_settings() {
+    local hide=() old_h old exists=true
+    if [ "$1" = --hide-commits ]; then hide=(--hide-commits); shift; fi
+    old_h="$1"
+    shift
+    SETTINGS=manual
+    SETTINGS_NEW="$TMPDIR_WT/settings.json"
+    for old in "$@"; do
+        path_within "$SETTINGS_FILE" "$old" && exists=false
+    done
+    { [ -e "$SETTINGS_FILE" ] || [ -L "$SETTINGS_FILE" ]; } || exists=false
+    if [ "$exists" = true ]; then
+        { [ -f "$SETTINGS_FILE" ] && [ ! -L "$SETTINGS_FILE" ]; } || return 0
+        cp "$SETTINGS_FILE" "$SETTINGS_NEW"
+    fi
+    command -v python3 >/dev/null 2>&1 || return 0
+    SETTINGS_ADDED=$(python3 "$TEMPLATE_DIR/.claude/scripts/session-handoff.py" \
+        --settings "$SETTINGS_NEW" "${hide[@]}") || { SETTINGS_ADDED=""; return 0; }
+    if [ "$exists" = true ] && cmp -s "$SETTINGS_FILE" "$SETTINGS_NEW"; then
+        SETTINGS=same
+        return 0
+    fi
+    SETTINGS=changed
+    # A new file, or the installer's file nobody changed: the installer owns it.
+    if [ "$exists" = false ] || { [ -n "$old_h" ] && [ "$old_h" = "$(file_hash "$SETTINGS_FILE")" ]; }; then
+        SETTINGS_LINES="installer $(file_hash "$SETTINGS_NEW") $SETTINGS_FILE"
+    fi
+}
+# Apply the plan of plan_settings.
+apply_settings() {
+    [ "$SETTINGS" = changed ] || return 0
+    mkdir -p "$(dirname "$SETTINGS_FILE")"
+    cp "$SETTINGS_NEW" "$SETTINGS_FILE"
+}
+# The summary of the settings for the update and the take-over.
+settings_report() {
+    if [ "$SETTINGS" = changed ]; then
+        local what
+        what=$(sed -e 's/^hook$/the SessionStart handoff hook/' \
+            -e 's/^autoCompactWindow$/"autoCompactWindow": 400000/' <<< "$SETTINGS_ADDED" \
+            | paste -sd, - | sed 's/,/, /g')
+        echo "$SETTINGS_FILE: added $what"
+        echo "(WORKFLOW.md, \"Handoff after compaction\")."
+    elif [ "$SETTINGS" = manual ]; then
+        settings_manual_note
+    fi
+    true
+}
+settings_manual_note() {
+    echo -e "${YELLOW}Note:${NC} $SETTINGS_FILE has no handoff hook (a symlink, not JSON, or no python3)."
+    echo "Add the hook and the compaction threshold by hand: WORKFLOW.md, \"Handoff after compaction\"."
+}
+
 # A value of the project workflow.conf, without quotes.
 conf_value() {
     [ -f "$CONF" ] || return 0
@@ -698,7 +784,12 @@ update_workflow() {
         fi
         lines+="file $new_h $path"$'\n'
     done 3< <({ owned_files "$TEMPLATE_DIR"; sed -n 's/^file [^ ]* //p' "$MANIFEST"; } | LC_ALL=C sort -u)
-    lines+=$(grep '^installer ' "$MANIFEST" || true)
+    plan_settings
+    # Other files of the installer stay as they are; the settings file is planned.
+    local others
+    others=$(grep '^installer' "$MANIFEST" | grep -v " $SETTINGS_FILE\$" || true)
+    [ -n "$others" ] && lines+="$others"$'\n'
+    [ -n "$SETTINGS_LINES" ] && lines+="$SETTINGS_LINES"$'\n'
     write_manifest "$TMPDIR_WT/manifest" "${lines%$'\n'}"
 
     # workflow.conf: the project values stay; new keys of the template are added.
@@ -719,12 +810,19 @@ update_workflow() {
         fi
     fi
 
+    # A settings file that git ignores gives no commit: alone it is not an update.
+    local settings_commit=false
+    if [ "$SETTINGS" = changed ] && ! git check-ignore -q "$SETTINGS_FILE"; then
+        settings_commit=true
+    fi
     if [ ${#copies[@]} -eq 0 ] && [ ${#deletes[@]} -eq 0 ] && [ ! -s "$CONF_ADD" ] \
         && [ "$GI_CHANGED" = false ] && [ "$claude_changed" = false ] \
-        && cmp -s "$TMPDIR_WT/manifest" "$MANIFEST"; then
+        && [ "$settings_commit" = false ] && cmp -s "$TMPDIR_WT/manifest" "$MANIFEST"; then
+        apply_settings
         echo ""
         echo -e "${GREEN}Nothing to update.${NC} The workflow matches the template."
         list "Your changed template files (kept):" "${kept[@]}"
+        settings_report
         return 0
     fi
 
@@ -749,6 +847,7 @@ update_workflow() {
     done
     cat "$CONF_ADD" >> "$CONF"
     [ "$GI_CHANGED" = true ] && cp "$GI_NEW" .gitignore
+    apply_settings
     mkdir -p "$MANIFEST_DIR"
     cp "$TEMPLATE_DIR/CLAUDE.md" "$CLAUDE_BASE"
     cp "$TMPDIR_WT/manifest" "$MANIFEST"
@@ -769,6 +868,7 @@ update_workflow() {
     list "New settings in $CONF:" "${CONF_KEYS[@]}"
     [ "$GI_CHANGED" = true ] && echo "The template block of .gitignore is updated."
     [ "$claude_changed" = true ] && echo "CLAUDE.md is not changed: see the template diff above."
+    settings_report
     commit_report
 }
 
@@ -894,6 +994,8 @@ take_over() {
     while IFS= read -r path; do
         lines+="file $(file_hash "$TEMPLATE_DIR/$path") $path"$'\n'
     done < <(owned_files "$TEMPLATE_DIR")
+    plan_settings "${OLD_RELS[@]}"
+    [ -n "$SETTINGS_LINES" ] && lines+="$SETTINGS_LINES"
     write_manifest "$TMPDIR_WT/manifest" "${lines%$'\n'}"
 
     # Apply. The manifest goes last: an interrupted take-over leaves no manifest.
@@ -937,6 +1039,7 @@ take_over() {
     fi
     cat "$CONF_ADD" >> "$CONF"
     [ "$GI_CHANGED" = true ] && cp "$GI_NEW" .gitignore
+    apply_settings
     mkdir -p "$MANIFEST_DIR"
     cp "$TEMPLATE_DIR/CLAUDE.md" "$CLAUDE_BASE"
     cp "$TMPDIR_WT/manifest" "$MANIFEST"
@@ -965,6 +1068,7 @@ take_over() {
     list "New settings in $CONF:" "${CONF_KEYS[@]}"
     [ "$GI_CHANGED" = true ] && echo "The template block of .gitignore is updated."
     [ -n "$UNDO_NOTE" ] && echo "$UNDO_NOTE"
+    settings_report
     if [ "$claude_kept" = true ]; then
         echo "CLAUDE.md is kept. The template CLAUDE.md with your values: $CLAUDE_BASE."
         echo "Carry what you need into CLAUDE.md."
@@ -1256,27 +1360,22 @@ if [[ "$HIDE_FILES" == "y" || "$HIDE_FILES" == "Y" ]]; then
     } >> "$EXCLUDE_FILE"
 fi
 
-# .claude/settings.json: the SessionStart handoff hook and the compaction threshold
-# (WORKFLOW.md, "Handoff after compaction"). The hook script writes them: a new file,
-# with attribution hidden if asked, or the project's own file with its keys kept.
-# Without python3 a new file gets only the attribution, as before the hook.
-# SETTINGS: written (a new file), merged (the project's file), manual (unchanged).
+# .claude/settings.json: the hook and the threshold (plan_settings), with attribution
+# hidden in a new file if asked. Without python3 a new file gets only the
+# attribution, as before the hook.
 HIDE_ARG=()
 [[ "$HIDE_COMMITS" == "y" || "$HIDE_COMMITS" == "Y" ]] && HIDE_ARG=(--hide-commits)
 HAD_SETTINGS=false
-{ [ -e .claude/settings.json ] || [ -L .claude/settings.json ]; } && HAD_SETTINGS=true
-SETTINGS=manual
-if [ ! -L .claude/settings.json ] && command -v python3 >/dev/null 2>&1 \
-    && python3 .claude/scripts/session-handoff.py --settings .claude/settings.json "${HIDE_ARG[@]}"; then
-    [ "$HAD_SETTINGS" = true ] && SETTINGS=merged || SETTINGS=written
-elif [ "$HAD_SETTINGS" = false ] && [ ${#HIDE_ARG[@]} -gt 0 ]; then
+{ [ -e "$SETTINGS_FILE" ] || [ -L "$SETTINGS_FILE" ]; } && HAD_SETTINGS=true
+plan_settings "${HIDE_ARG[@]}"
+apply_settings
+if [ "$SETTINGS" = manual ] && [ "$HAD_SETTINGS" = false ] && [ ${#HIDE_ARG[@]} -gt 0 ]; then
     mkdir -p .claude
     echo '{
   "attribution": { "commit": "", "pr": "" }
-}' > .claude/settings.json
+}' > "$SETTINGS_FILE"
+    SETTINGS_LINES="installer $(file_hash "$SETTINGS_FILE") $SETTINGS_FILE"
 fi
-rm -f .claude/settings.json.tmp
-[ "$HAD_SETTINGS" = false ] && [ -f .claude/settings.json ] && SETTINGS_WRITTEN=true || SETTINGS_WRITTEN=false
 
 # Write the manifest: the files the template owns, their hashes, and the file the
 # installer itself created. Before the initial commit, so the commit holds it.
@@ -1284,9 +1383,7 @@ MANIFEST_LINES=""
 while IFS= read -r path; do
     MANIFEST_LINES+="file $(file_hash "$TEMPLATE_DIR/$path") $path"$'\n'
 done < <(owned_files "$TEMPLATE_DIR")
-if [ "$SETTINGS_WRITTEN" = true ]; then
-    MANIFEST_LINES+="installer $(file_hash .claude/settings.json) .claude/settings.json"$'\n'
-fi
+[ -n "$SETTINGS_LINES" ] && MANIFEST_LINES+="$SETTINGS_LINES"$'\n'
 mkdir -p "$MANIFEST_DIR"
 write_manifest "$MANIFEST" "${MANIFEST_LINES%$'\n'}"
 cp "$TEMPLATE_DIR/CLAUDE.md" "$CLAUDE_BASE"
@@ -1337,14 +1434,13 @@ if [ "$CLAUDE_KEPT" = true ]; then
     echo "CLAUDE.md is kept. The template CLAUDE.md with your values: $CLAUDE_BASE."
     echo "Carry its workflow sections into your CLAUDE.md."
 fi
-if [ "$SETTINGS" = merged ]; then
+if [ "$SETTINGS" = manual ]; then
+    echo ""
+    settings_manual_note
+elif [ "$HAD_SETTINGS" = true ]; then
     echo ""
     echo ".claude/settings.json is kept: the installer added the SessionStart handoff hook"
     echo "and \"autoCompactWindow\" if it was missing (WORKFLOW.md, \"Handoff after compaction\")."
-elif [ "$SETTINGS" = manual ]; then
-    echo ""
-    echo -e "${YELLOW}Note:${NC} .claude/settings.json has no handoff hook (a symlink, not JSON, or no python3)."
-    echo "Add the hook and the compaction threshold by hand: WORKFLOW.md, \"Handoff after compaction\"."
 fi
 if [ "$HAD_SETTINGS" = true ] && [ ${#HIDE_ARG[@]} -gt 0 ]; then
     echo ""
