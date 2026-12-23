@@ -358,5 +358,63 @@ git -C "$REPO" cat-file -e HEAD:.context/status.md 2>/dev/null && why ".context/
 git -C "$REPO" check-ignore -q .context/status.md || why ".context/status.md is not ignored"
 result new "take-over takes .context/status.md out of git and leaves it on the disk"
 
+# --- .claude/settings.json: the handoff hook and the threshold ---
+
+M_REL=.claude/workflow-template/manifest
+WINDOW_LINE="installer-key autoCompactWindow .claude/settings.json"
+# settings_is <python>: python asserts about "data" – the parsed settings.json – and
+# "root" – .claude/settings.json of this repository.
+settings_is() {
+    python3 -c 'import json, sys
+data = json.load(open(sys.argv[2]))
+root = json.load(open(sys.argv[3]))
+exec(sys.argv[1])' "$1" "$REPO/.claude/settings.json" "$ROOT/.claude/settings.json" 2>/dev/null
+}
+
+WHY=""
+new_repo settings-own
+v1_workflow
+echo '{"model": "opus"}' > "$REPO/.claude/settings.json"
+git -C "$REPO" add -A && git -C "$REPO" commit -qm "own settings"
+run WT_NAME=demo -- --take-over --yes .claude/skills/meta
+[ "$RC" -eq 0 ] || why "the take-over failed: $(tail_log)"
+settings_is 'assert data == {"model": "opus", **root}, data' || why "the hook and the threshold are not added, or a key is lost"
+grep -q ".claude/settings.json: added the SessionStart handoff hook" "$LOG" || why "the summary does not name settings.json"
+grep -qxF "$WINDOW_LINE" "$REPO/$M_REL" || why "the manifest does not record the threshold"
+grep -q '^installer [0-9a-f]* .claude/settings.json$' "$REPO/$M_REL" && why "the project settings.json went into the manifest"
+[ -z "$(git -C "$REPO" status --porcelain)" ] || why "the take-over left uncommitted files"
+result new "take-over adds the hook and the threshold to settings.json of the project and names it"
+
+WHY=""
+new_repo settings-new
+v1_workflow
+run WT_NAME=demo -- --take-over --yes .claude/skills/meta
+[ "$RC" -eq 0 ] || why "the take-over failed: $(tail_log)"
+cmp -s "$REPO/.claude/settings.json" "$ROOT/.claude/settings.json" || why "settings.json is not created"
+grep -q '^installer [0-9a-f]* .claude/settings.json$' "$REPO/$M_REL" || why "the created settings.json is not in the manifest"
+result new "take-over creates settings.json when the project has none"
+
+WHY=""
+new_repo settings-old-path
+v1_workflow
+echo '{"model": "opus"}' > "$REPO/.claude/settings.json"
+git -C "$REPO" add -A && git -C "$REPO" commit -qm "own settings"
+run WT_NAME=demo -- --take-over --yes .claude/skills/meta .claude/settings.json
+[ "$RC" -eq 0 ] || why "the take-over failed: $(tail_log)"
+cmp -s "$REPO/.claude/settings.json" "$ROOT/.claude/settings.json" || why "the deleted old settings.json came back"
+grep -q '^installer [0-9a-f]* .claude/settings.json$' "$REPO/$M_REL" || why "the new settings.json is not in the manifest"
+result new "take-over with settings.json among the old paths writes a new file of the installer"
+
+WHY=""
+new_repo settings-broken
+v1_workflow
+echo '{ broken' > "$REPO/.claude/settings.json"
+git -C "$REPO" add -A && git -C "$REPO" commit -qm "own settings"
+run WT_NAME=demo -- --take-over --yes .claude/skills/meta
+[ "$RC" -eq 0 ] || why "the take-over failed: $(tail_log)"
+[ "$(cat "$REPO/.claude/settings.json")" = '{ broken' ] || why "settings.json that is not JSON changed"
+grep -q "Add the hook and the compaction threshold by hand" "$LOG" || why "the summary does not ask for the hook by hand"
+result new "take-over keeps settings.json that is not JSON and asks for the hook by hand"
+
 [ "$STATUS" -eq 0 ] || exit 1
 echo "OK: install-takeover"

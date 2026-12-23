@@ -5,6 +5,7 @@ Usage: python3 scripts/tests/test_session_handoff.py
 """
 
 import filecmp
+import importlib.util
 import json
 import os
 import pathlib
@@ -19,12 +20,17 @@ HOOK = ROOT / ".claude/scripts/session-handoff.py"
 TEMPLATE_HOOK = ROOT / "template/.claude/scripts/session-handoff.py"
 SETTINGS = ROOT / ".claude/settings.json"
 WORKFLOW = ROOT / "template/WORKFLOW.md"
+UNINSTALL = ROOT / "scripts/uninstall.sh"
+
+
+def settings_result(path, *args):
+    return subprocess.run(
+        [sys.executable, str(HOOK), "--settings", str(path), *args], capture_output=True, text=True
+    )
 
 
 def run_settings(path, *args):
-    return subprocess.run(
-        [sys.executable, str(HOOK), "--settings", str(path), *args], capture_output=True, text=True
-    ).returncode
+    return settings_result(path, *args).returncode
 
 
 class HookTest(unittest.TestCase):
@@ -223,12 +229,40 @@ class InstallSettingsTest(unittest.TestCase):
         self.assertEqual(run_settings(self.path), 0)
         self.assertEqual(self.data()["hooks"]["SessionStart"], [old])
 
+    def test_prints_what_it_added(self):
+        cases = [
+            (None, ["hook", "autoCompactWindow"]),
+            ({"model": "opus"}, ["hook", "autoCompactWindow"]),
+            ({"autoCompactWindow": 200000}, ["hook"]),
+            ({"hooks": self.root["hooks"]}, ["autoCompactWindow"]),
+            (self.root, []),
+        ]
+        for data, expected in cases:
+            self.path.unlink(missing_ok=True)
+            if data is not None:
+                self.write(data)
+            result = settings_result(self.path)
+            self.assertEqual(result.returncode, 0, data)
+            self.assertEqual(result.stdout.split(), expected, data)
+
     def test_unexpected_shape_changes_nothing(self):
         for text in ("{ broken", "null", "[]", '{"hooks": []}', '{"hooks": {"SessionStart": {}}}'):
             self.write(text)
-            self.assertEqual(run_settings(self.path), 1, text)
+            result = settings_result(self.path)
+            self.assertEqual(result.returncode, 1, text)
+            self.assertEqual(result.stdout, "", text)
             self.assertEqual(self.path.read_text(), text)
             self.assertFalse(self.path.with_name("settings.json.tmp").exists())
+
+    def test_uninstall_knows_the_hook(self):
+        """uninstall.sh carries its own copy of the script path and the threshold."""
+        spec = importlib.util.spec_from_file_location("handoff", HOOK)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        text = UNINSTALL.read_text()
+        self.assertIn(f'SCRIPT = "{module.SCRIPT}"', text)
+        self.assertIn(f"COMPACT_WINDOW = {module.COMPACT_WINDOW:_}", text)
+        self.assertIn(module.SCRIPT, module.HOOK_ENTRY["hooks"][0]["command"])
 
     def test_usage(self):
         result = subprocess.run([sys.executable, str(HOOK), "--bogus"], capture_output=True, text=True)
