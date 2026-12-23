@@ -4,7 +4,7 @@ status: next
 priority: 16
 created: 2026-12-19
 milestone: factory-remote
-depends: lead-task-subagent, runner-usage
+depends: lead-task-subagent, runner-usage, usage-report
 ---
 
 # Лидер начинает каждую задачу с чистого контекста
@@ -14,9 +14,9 @@ runner стоило в 2–3 раза больше кода: каждый ход
 контекст. Замеры, разделение пунктов по карточкам и исходная находка 6 пилота:
 `.context/discussions/2026-12-22-roadmap.md`, раздел «leader-fresh-context».
 
-Пункты 1, 2, 4, 5, 7, 9 ушли в `lead-handoff-hook` (закрыта), `lead-task-subagent`
-и `runner-usage`. Пункт 3 сделан: шаг 7 `/lead` ждет уведомления о выходе runner без
-опроса. Пункт 8 перенесен в `update-local-changes`, находка 13.
+Пункты 1, 2, 4, 5, 7, 9 ушли в `lead-handoff-hook` (закрыта), `lead-task-subagent`,
+`runner-usage` и `usage-report`. Пункт 3 сделан: шаг 7 `/lead` ждет уведомления о
+выходе runner без опроса. Пункт 8 перенесен в `update-local-changes`, находка 13.
 
 ## Что сделать
 
