@@ -292,6 +292,179 @@ run_in_repo ok bash "$UNINSTALLER" < "$TMP/answers.txt"
 expect_file .context/decisions/2026-01-01-own.md "own ADR"
 [ -f "$REPO_DIR/.context/product.md" ] || fail "the product file is removed by the second run"
 
+# --- .claude/settings.json: the handoff hook and the threshold ---
+# expect_settings <message> <python>: as in install-agent.sh, python asserts about
+# "data" – .claude/settings.json – and "root" – the file of this repository; "hook" is
+# the handoff entry of "root".
+expect_settings() {
+    python3 -c 'import json, sys
+data = json.load(open(sys.argv[2]))
+root = json.load(open(sys.argv[3]))
+hook = root["hooks"]["SessionStart"][0]
+exec(sys.argv[1])' "$2" "$REPO_DIR/.claude/settings.json" "$ROOT/.claude/settings.json" \
+        || fail "settings.json: $1"
+}
+WINDOW_LINE="installer-key autoCompactWindow .claude/settings.json"
+# forget_settings: the manifest of a project installed before the settings hook.
+forget_settings() {
+    sed -i.bak '/^installer/d' "$REPO_DIR/.claude/workflow-template/manifest"
+    rm -f "$REPO_DIR/.claude/workflow-template/manifest.bak"
+}
+
+# from_base <name>: a copy of one installed repository – an installation per case
+# would cost a second each.
+SETTINGS_BASE="$TMP/settings-base"
+from_base() {
+    CASE="$1"
+    REPO_DIR="$TMP/$1"
+    cp -a "$SETTINGS_BASE" "$REPO_DIR"
+}
+
+# The new installation records the threshold it added.
+new_repo settings-base
+install_from "$ROOT" "${ANSWERS[@]}"
+from_base settings-update
+M="$REPO_DIR/.claude/workflow-template/manifest"
+grep -qxF "$WINDOW_LINE" "$M" || fail "the installation does not record the threshold"
+# An older project: its own settings.json without the hook, nothing else to update.
+forget_settings
+echo '{"model": "opus"}' > "$REPO_DIR/.claude/settings.json"
+git_in add -A && git_in commit -qm "older project"
+update_from "$ROOT" ok --yes </dev/null
+[ "$(head_branch)" = "$UPDATE_BRANCH" ] || fail "the settings update made no branch"
+[ "$(git_in rev-list --count main.."$UPDATE_BRANCH")" = 1 ] || fail "the settings update is not one commit"
+[ -z "$(git_in status --porcelain)" ] || fail "the settings update left uncommitted changes"
+expect_settings "update adds the hook" '
+assert data["model"] == "opus", data
+assert data["autoCompactWindow"] == 400000, data
+assert data["hooks"]["SessionStart"] == [hook], data'
+expect_log ".claude/settings.json: added the SessionStart handoff hook"
+expect_log "autoCompactWindow"
+grep -qxF "$WINDOW_LINE" "$M" || fail "the update does not record the threshold"
+grep -q '^installer [0-9a-f]* .claude/settings.json$' "$M" && fail "the project settings.json went into the manifest"
+# Everything is there: nothing to update, no branch.
+CASE=settings-update-again
+git_in checkout -q main && git_in merge -q --ff-only "$UPDATE_BRANCH" && git_in branch -q -D "$UPDATE_BRANCH"
+update_from "$ROOT" ok --yes </dev/null
+expect_log "Nothing to update"
+[ "$(head_branch)" = main ] || fail "a branch was created"
+
+# The project's own threshold stays and is not recorded.
+from_base settings-own-window
+forget_settings
+echo '{"autoCompactWindow": 200000}' > "$REPO_DIR/.claude/settings.json"
+git_in add -A && git_in commit -qm "older project"
+update_from "$ROOT" ok --yes </dev/null
+expect_settings "own threshold" '
+assert data["autoCompactWindow"] == 200000, data
+assert data["hooks"]["SessionStart"] == [hook], data'
+grep -qxF "$WINDOW_LINE" "$REPO_DIR/.claude/workflow-template/manifest" && fail "the project threshold is recorded"
+# uninstall.sh: the hook goes, the threshold of the project stays.
+answers y
+run_in_repo ok bash "$UNINSTALLER" < "$TMP/answers.txt"
+expect_settings "uninstall keeps the project threshold" 'assert data == {"autoCompactWindow": 200000}, data'
+
+# A settings.json that git ignores: the hook alone gives no commit and no branch.
+from_base settings-ignored
+forget_settings
+echo '{"autoCompactWindow": 200000}' > "$REPO_DIR/.claude/settings.json"
+echo ".claude/settings.json" >> "$REPO_DIR/.gitignore"
+git_in rm -q --cached .claude/settings.json && git_in add -A && git_in commit -qm "older project"
+update_from "$ROOT" ok --yes </dev/null
+expect_log "Nothing to update"
+expect_log ".claude/settings.json: added the SessionStart handoff hook"
+expect_settings "ignored file gets the hook" '
+assert data["autoCompactWindow"] == 200000, data
+assert data["hooks"]["SessionStart"] == [hook], data'
+[ "$(head_branch)" = main ] || fail "a branch was created"
+
+# No settings.json: the update creates it and owns it; uninstall.sh deletes it.
+from_base settings-missing
+forget_settings
+git_in rm -q .claude/settings.json && git_in add -A && git_in commit -qm "older project"
+update_from "$ROOT" ok --yes </dev/null
+expect_same .claude/settings.json "$ROOT/.claude/settings.json"
+M="$REPO_DIR/.claude/workflow-template/manifest"
+grep -q '^installer [0-9a-f]* .claude/settings.json$' "$M" || fail "the created settings.json is not in the manifest"
+grep -qxF "$WINDOW_LINE" "$M" || fail "the update does not record the threshold"
+answers y
+run_in_repo ok bash "$UNINSTALLER" < "$TMP/answers.txt"
+expect_missing .claude/settings.json
+
+# Not JSON: nothing to update, the file stays, the summary asks for the hook by hand.
+from_base settings-broken
+forget_settings
+echo '{ broken' > "$REPO_DIR/.claude/settings.json"
+git_in add -A && git_in commit -qm "older project"
+update_from "$ROOT" ok --yes </dev/null
+expect_log "Nothing to update"
+expect_log "Add the hook and the compaction threshold by hand"
+expect_file .claude/settings.json '{ broken'
+[ "$(head_branch)" = main ] || fail "a branch was created"
+answers y
+run_in_repo ok bash "$UNINSTALLER" < "$TMP/answers.txt"
+expect_file .claude/settings.json '{ broken'
+expect_log "Remove the SessionStart hook"
+
+# A symlink: the update and uninstall.sh leave it.
+from_base settings-link
+forget_settings
+echo '{"model": "opus"}' > "$REPO_DIR/linked.json"
+ln -sf ../linked.json "$REPO_DIR/.claude/settings.json"
+git_in add -A && git_in commit -qm "older project"
+update_from "$ROOT" ok --yes </dev/null
+expect_log "Add the hook and the compaction threshold by hand"
+[ -L "$REPO_DIR/.claude/settings.json" ] || fail "the symlink is replaced"
+expect_file linked.json '{"model": "opus"}'
+answers y
+run_in_repo ok bash "$UNINSTALLER" < "$TMP/answers.txt"
+expect_file linked.json '{"model": "opus"}'
+
+# uninstall.sh: the installer's file with project keys loses only the hook and the
+# threshold; an edited threshold stays.
+from_base settings-uninstall
+python3 - "$REPO_DIR/.claude/settings.json" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+data["model"] = "opus"
+data["hooks"]["Stop"] = [{"hooks": [{"type": "command", "command": "true"}]}]
+data["hooks"]["SessionStart"].append({"matcher": "startup", "hooks": [{"type": "command", "command": "echo hi"}]})
+json.dump(data, open(sys.argv[1], "w"))
+PY
+answers y
+run_in_repo ok bash "$UNINSTALLER" < "$TMP/answers.txt"
+expect_settings "uninstall keeps the project keys" '
+assert data == {"model": "opus", "hooks": {
+    "Stop": [{"hooks": [{"type": "command", "command": "true"}]}],
+    "SessionStart": [{"matcher": "startup", "hooks": [{"type": "command", "command": "echo hi"}]}],
+}}, data'
+expect_log "the handoff hook and the threshold of the installer"
+
+from_base settings-uninstall-window
+python3 - "$REPO_DIR/.claude/settings.json" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+data["autoCompactWindow"] = 300000
+json.dump(data, open(sys.argv[1], "w"))
+PY
+answers y
+run_in_repo ok bash "$UNINSTALLER" < "$TMP/answers.txt"
+expect_settings "uninstall keeps an edited threshold" 'assert data == {"autoCompactWindow": 300000}, data'
+
+# A project installed before this record: the hook goes, the threshold stays.
+from_base settings-uninstall-old
+forget_settings
+answers y
+run_in_repo ok bash "$UNINSTALLER" < "$TMP/answers.txt"
+expect_settings "uninstall of an older project" 'assert data == {"autoCompactWindow": 400000}, data'
+
+# The installer's file left with nothing of the project: deleted.
+from_base settings-uninstall-empty
+echo '{"autoCompactWindow": 400000}' > "$REPO_DIR/.claude/settings.json"
+answers y
+run_in_repo ok bash "$UNINSTALLER" < "$TMP/answers.txt"
+expect_missing .claude/settings.json
+
 # --- An update started on a task branch: the base is the integration branch ---
 new_repo update-task
 install_from "$ROOT" "${ANSWERS[@]}"

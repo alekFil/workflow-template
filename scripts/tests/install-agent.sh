@@ -113,6 +113,10 @@ grep -qx -- '- Communication: English' "$REPO_DIR/CLAUDE.md" || fail "the langua
 expect_same .claude/settings.json "$ROOT/.claude/settings.json"
 grep -q '^installer [0-9a-f]* .claude/settings.json$' "$REPO_DIR/.claude/workflow-template/manifest" \
     || fail "the manifest misses the installer settings.json"
+grep -qx 'installer-key autoCompactWindow .claude/settings.json' "$REPO_DIR/.claude/workflow-template/manifest" \
+    || fail "the manifest misses the threshold of the installer"
+# The settings script reports what it added; the installer keeps it out of its output.
+grep -qxE 'hook|autoCompactWindow' "$LOG" && fail "the output holds the lines of the settings script"
 
 # --- Hide commits: the new settings.json holds attribution too ---
 new_dir hide-commits
@@ -175,6 +179,8 @@ grep -q '^installer ' "$REPO_DIR/.claude/workflow-template/manifest" && fail "th
 expect_log "CLAUDE.md is kept"
 expect_log ".claude/settings.json is kept"
 expect_log "the installer added the SessionStart handoff hook"
+grep -qx 'installer-key autoCompactWindow .claude/settings.json' "$REPO_DIR/.claude/workflow-template/manifest" \
+    || fail "the manifest misses the threshold added to the project file"
 expect_log '"attribution": { "commit": "", "pr": "" }'
 [ -f "$REPO_DIR/.claude/skills/commit/SKILL.md" ] || fail "template skills are missing"
 
@@ -197,7 +203,7 @@ assert data["hooks"]["Stop"] == [{"hooks": [{"type": "command", "command": "echo
 assert data["hooks"]["SessionStart"][0]["matcher"] == "startup"
 assert data["hooks"]["SessionStart"][1:] == root["hooks"]["SessionStart"], data'
 expect_missing .claude/settings.json.tmp
-grep -q '^installer ' "$REPO_DIR/.claude/workflow-template/manifest" && fail "the project settings.json is in the manifest"
+grep -q '^installer' "$REPO_DIR/.claude/workflow-template/manifest" && fail "the project settings.json is in the manifest"
 
 # --- The project settings.json that is not JSON stays as is ---
 new_repo bad-settings
