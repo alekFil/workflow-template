@@ -137,7 +137,18 @@ Before the run:
 
 The result is JSON: `status`, `base`, `pull_request`, `report` of the agent,
 `next`, the command that finishes the task after the merge, `attempt`, the work
-of a run that delivered nothing, and `changed_tests`, see «Kept checks» below.
+of a run that delivered nothing, `changed_tests`, see «Kept checks» below, and
+`tokens`.
+
+`tokens` counts the tokens of the agent with its subagents: `input`, `cache_write`,
+`cache_read`, `output`. `source` names the origin of the numbers:
+
+- `result` – the last final event of the agent. If the agent worked on after it and
+  then stopped, for example by `timeout`, that work is not counted;
+- `log` – the agent gave no totals, for example after `timeout`. The runner adds up the
+  messages of `run.jsonl`. `output` is then less than the real number.
+
+`tokens` is `null` if no agent worked: `--accept-only`, or a stop before the agent.
 
 ### Steps of `/go`
 
