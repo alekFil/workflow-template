@@ -1,6 +1,6 @@
 ---
 title: "Runner: токены прогона в result.json"
-status: next
+status: in-progress
 priority: 14
 created: 2026-12-21
 milestone: factory-remote
@@ -75,3 +75,76 @@ milestone: factory-remote
 1 часть, Runner около 30 мин, 1 слияние у владельца.
 
 Из `leader-fresh-context`: п. 4 (токены в `result.json`).
+
+## Plan
+
+### Context
+
+Runner (`.claude/scripts/runner.py`) запускает агента и пишет события в `run.jsonl`.
+Поле `tokens` дает расход прогона без ручного разбора лога. Его читает карточка
+`usage-report`.
+
+Depends on: –
+
+Data volume: один `run.jsonl` за прогон, несколько сотен событий `assistant`. Runner
+читает файл один раз, построчно, после остановки агента.
+
+Проверка 17 логов прогонов на этой машине: `modelUsage` в повторных событиях `result`
+одинаков или накоплен, поэтому события `result` не складываются. Повторные события
+одного `message.id` несут одинаковый `usage`.
+
+### What to implement
+
+1. Функция `count_tokens(path)` в `runner.py`. Она читает лог и возвращает `tokens`.
+   Последнее событие `result` с непустым `modelUsage` дает сумму по моделям и
+   `source: "result"`. Без такого события функция складывает `message.usage` событий
+   `assistant`, каждый `message.id` один раз, и пишет `source: "log"`.
+2. Строка не JSON, оборванная строка, событие другой формы и нечисловое значение не
+   ломают подсчет: они дают 0. Функция читает лог как байты: в нем есть и stderr.
+   Лог без событий `system`, `assistant` и `result` дает `None`: агент не начал работу.
+3. Поле `tokens` в `Runner.result` после `cost_usd`, начальное значение `None`. `main`
+   заполняет его перед `runner.save()`, если лог агента есть. Так поле получают все
+   исходы: `finished`, `timeout`, остановка сигналом, ошибка. Ошибка подсчета идет в
+   `notes`, статус прогона не меняется.
+4. Описание поля в docstring `runner.py` и в `template/WORKFLOW.md`.
+5. Копия `runner.py` в `template/` совпадает с корневой.
+6. Тесты в `scripts/tests/test_runner.py`. Поддельный `claude` получает 2 настройки:
+   события лога и список `modelUsage`, по одному на каждое событие `result`. Новый
+   режим `no-result` завершает агента без итога. Суммы лога, первого и последнего
+   `result` в тестах разные.
+
+### Files
+
+Edit:
+
+- `.claude/scripts/runner.py` – функция, поле, вызов, docstring
+- `template/.claude/scripts/runner.py` – та же правка
+- `template/WORKFLOW.md` – поле `tokens` в описании результата
+- `scripts/tests/test_runner.py` – настройки поддельного `claude` и тесты
+
+### Constraints
+
+- `cost_usd`, `rate_limit`, другие поля и статусы не меняются.
+- Счетчик за период и `/retro` не трогать: карточка `usage-report`.
+- `.context/blueprint.md` не менять без согласия владельца.
+
+### Verification
+
+- `python3 scripts/tests/test_runner.py` проходит. Тесты проверяют точные числа:
+  - `finished` с 2 моделями и повторным `result`: сумма последнего `modelUsage`,
+    `source: "result"`; `check-failed` и `stopped` – тоже `result`;
+  - `timeout`, выход агента без итога и остановка сигналом: сумма по логу,
+    повторный `message.id` один раз, субагент учтен, `source: "log"`;
+  - `result` без `modelUsage`: сумма по логу;
+  - `accept-unreviewed`, `accept-broken` и `--accept-only`: поле есть, значение `null`;
+  - события неверной формы не меняют статус прогона, верные числа рядом учтены;
+  - лог без событий агента: `null`;
+  - лог не читается: статус прежний, `tokens: null`, строка в `notes`, `result.json`
+    записан.
+- `cmp .claude/scripts/runner.py template/.claude/scripts/runner.py` – без различий.
+- `RUNNER_CHECK` из `.claude/workflow.conf` проходит.
+
+### Changes along the way
+
+- `result` без `modelUsage` или с пустым `modelUsage`: Runner считает по логу,
+  `source: "log"`. Карточка оставила выбор исполнителю.
