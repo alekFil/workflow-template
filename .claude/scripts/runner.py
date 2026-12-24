@@ -81,6 +81,13 @@ through, by way of the owner's HTTPS_PROXY if it is set. The agent logs in with
 CLAUDE_CODE_OAUTH_TOKEN (`claude setup-token`) from the environment or from
 TOKEN_FILE.
 
+`tokens` of the result counts the tokens of the agent with its subagents: `input`,
+`cache_write`, `cache_read` and `output`. `source` "result": the sum of `modelUsage`
+over the models in the last result event that has it; work after that event is not
+counted. "log": no such event, the sum of `message.usage` over the messages of
+run.jsonl; `output` is then less than the real one, the log shows only the start of an
+answer. null – no agent worked.
+
 Progress goes to stderr. The result is JSON on stdout and in result.json of the run
 directory. Exit code 0 means status "finished".
 """
@@ -120,6 +127,21 @@ NETWORK_TIMEOUT = 120
 MIN_GIT = (2, 41)
 STOP_GRACE = 10
 POLL = 0.5
+# {`source` of `tokens`: {field: its key in the log}}: `modelUsage` and `message.usage`.
+TOKEN_KEYS = {
+    "result": {
+        "input": "inputTokens",
+        "cache_write": "cacheCreationInputTokens",
+        "cache_read": "cacheReadInputTokens",
+        "output": "outputTokens",
+    },
+    "log": {
+        "input": "input_tokens",
+        "cache_write": "cache_creation_input_tokens",
+        "cache_read": "cache_read_input_tokens",
+        "output": "output_tokens",
+    },
+}
 # SIGHUP: a closed terminal must not leave the agent running.
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
@@ -862,6 +884,8 @@ class Runner:
             "checks": [],
             "seconds": 0,
             "cost_usd": None,
+            # The tokens of the agent, see count_tokens().
+            "tokens": None,
             "rate_limit": None,
             "permission_denials": [],
             "report": None,
@@ -2044,11 +2068,8 @@ class Runner:
 
     def read_event(self, line):
         """Note the facts of one log line; return it if it is a result."""
-        try:
-            event = json.loads(line)
-        except ValueError:
-            return None
-        if not isinstance(event, dict):
+        event = parse_event(line)
+        if event is None:
             return None
         if event.get("type") == "system" and event.get("subtype") == "init":
             source = event.get("apiKeySource")
@@ -2059,6 +2080,11 @@ class Runner:
         if event.get("type") == "assistant":
             self.note_steps(event.get("message"))
         return event if event.get("type") == "result" else None
+
+    def note_tokens(self):
+        """After the agent: a run without an agent has no log and keeps None."""
+        if self.log_file.exists():
+            self.result["tokens"] = count_tokens(self.log_file)
 
     def note_steps(self, message):
         """Note the STEPS among the Skill calls of an assistant message."""
@@ -2662,6 +2688,47 @@ class Runner:
         print(text)
 
 
+def parse_event(line):
+    """The event of one log line; None for any other text, stderr of the agent for one."""
+    try:
+        event = json.loads(line)
+    except ValueError:
+        return None
+    return event if isinstance(event, dict) else None
+
+
+def count_tokens(path):
+    """`tokens` of the result from the log of the agent; None if the agent did not start."""
+    started = False
+    models = {}
+    messages = {}
+    with open(path, "rb") as lines:
+        for number, line in enumerate(lines):
+            event = parse_event(line) or {}
+            kind = event.get("type")
+            started = started or kind in ("system", "assistant", "result")
+            if kind == "result":
+                usage = event.get("modelUsage")
+                # The usage of the whole session: a later result replaces, not adds.
+                if usage and isinstance(usage, dict):
+                    models = usage
+            elif kind == "assistant" and isinstance(event.get("message"), dict):
+                message = event["message"]
+                name = message.get("id")
+                # One message comes as several events with one id.
+                messages[name if isinstance(name, str) else number] = message.get("usage")
+    if not started:
+        return None
+    source, found = ("result", models) if models else ("log", messages)
+    usages = [usage for usage in found.values() if isinstance(usage, dict)]
+    tokens = {}
+    for field, key in TOKEN_KEYS[source].items():
+        values = [usage.get(key) for usage in usages]
+        # Not isinstance: True is an int too.
+        tokens[field] = sum(value for value in values if type(value) is int)
+    return {**tokens, "source": source}
+
+
 def is_test_file(path):
     """A test file by its name or by a folder of its path."""
     *folders, name = path.split("/")
@@ -2808,6 +2875,10 @@ def main(arguments):
         runner.close_inspection()
     except OSError as error:
         runner.result["notes"].append(f"the inspection repository is not removed: {error}")
+    try:
+        runner.note_tokens()
+    except Exception as error:  # the result matters more than the tokens
+        runner.result["notes"].append(f"the tokens are not counted: {error}")
     runner.save()
     log(f"{runner.result['status']}: {runner.result['reason'] or runner.branch}")
     return 0 if runner.result["status"] == "finished" else 1
