@@ -56,6 +56,33 @@ KEPT_FILES = {
     "tests/test_assert.py": "x = 1\n",
     "lib/util_test.go": "func TestUtil() {}\n",
 }
+
+
+def model_usage(*numbers):
+    """The usage of one model in `modelUsage` of a result event."""
+    names = ("inputTokens", "cacheCreationInputTokens", "cacheReadInputTokens", "outputTokens")
+    return {**dict(zip(names, numbers)), "costUSD": 0.5}
+
+
+def message(name, *numbers, parent=None):
+    """An assistant event of the log."""
+    names = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens",
+             "output_tokens")
+    return {"type": "assistant", "parent_tool_use_id": parent,
+            "message": {"id": name, "content": [], "usage": dict(zip(names, numbers))}}
+
+
+def tokens(*numbers, source):
+    return {**dict(zip(("input", "cache_write", "cache_read", "output"), numbers)),
+            "source": source}
+
+
+# One message in two events and a message of a subagent.
+LOG_EVENTS = [message("msg_1", 1, 20, 300, 4), message("msg_1", 1, 20, 300, 4),
+              message("msg_2", 5, 60, 700, 8, parent="toolu_1")]
+LOG_TOKENS = tokens(6, 80, 1000, 12, source="log")
+USAGE = {"claude-a": model_usage(10, 200, 3000, 40), "claude-b": model_usage(1, 2, 3, 4)}
+USAGE_TOKENS = tokens(11, 202, 3003, 44, source="result")
 MARK = f".context/tasks/{SLUG}.accept.ok"
 # A script with check lines: the greeting must appear, the README must stay.
 MARKED_ACCEPT = """\
@@ -94,9 +121,15 @@ def git(*args):
     subprocess.run(["git", *args], check=True, stdout=subprocess.DEVNULL)
 
 
+# FAKE_USAGE: a JSON list, `modelUsage` of each result event in turn; null – no field.
+usages = json.loads(os.environ.get("FAKE_USAGE", "[]"))
+
+
 def result(text, error=False):
+    usage = usages.pop(0) if usages else None
     emit(type="result", subtype="success", is_error=error, result=text,
-         total_cost_usd=1.5, permission_denials=[])
+         total_cost_usd=1.5, permission_denials=[],
+         **({} if usage is None else {"modelUsage": usage}))
 
 
 def limit(status):
@@ -307,6 +340,9 @@ run_dir = pathlib.Path.cwd().parent
     or path.name.startswith("check-")))
 (state / "card").write_text(pathlib.Path(card).read_text())
 limit("allowed")
+# FAKE_EVENTS: a JSON list of log events, a string is a raw line.
+for event in json.loads(os.environ.get("FAKE_EVENTS", "[]")):
+    print(event if isinstance(event, str) else json.dumps(event), flush=True)
 if mode == "strange-log":
     print("[1, 2]", "not json", sep="\n", flush=True)
     emit(type="result", is_error=False, result={"unexpected": 1})
@@ -328,6 +364,13 @@ elif mode in ("limit", "warning"):
     result("stopped", error=True)
     sys.exit(1)
 elif mode == "gives-up":
+    result("hard stop")
+elif mode == "no-result":
+    sys.exit(1)
+elif mode == "breaks-log":
+    # The runner keeps reading its open file; the path is a folder now.
+    (run_dir / "run.jsonl").unlink()
+    (run_dir / "run.jsonl").mkdir()
     result("hard stop")
 elif mode.startswith("partial"):
     partial()
@@ -1226,6 +1269,7 @@ class RunnerTest(unittest.TestCase):
     def assert_stopped_before_the_agent(self, expect, reason, args=()):
         result = self.run_runner(expect=expect, reason=reason, args=args)
         self.assertFalse((self.state / "started").exists(), "the agent was started")
+        self.assertIsNone(result["tokens"])
         return result
 
     def test_unreviewed_script(self):
@@ -1451,6 +1495,7 @@ class RunnerTest(unittest.TestCase):
                 )
                 self.assertIsNone(result["log"])
                 self.assertIsNone(result["cost_usd"])
+                self.assertIsNone(result["tokens"])
                 # No commits of the runner: the branch is the one of the sandbox.
                 self.assertEqual(self.git("rev-parse", BRANCH), tip)
                 self.assertEqual(len(result["commits"]), 2)
@@ -2425,10 +2470,82 @@ class RunnerTest(unittest.TestCase):
                 self.make_repo(timeout="0.05", extra=DOCKER_CONF if docker else "")
                 if docker:
                     self.use_docker()
-                self.run_runner("hang", "timeout")
+                result = self.run_runner("hang", "timeout", FAKE_EVENTS=json.dumps(LOG_EVENTS))
+                self.assertEqual(result["tokens"], LOG_TOKENS)
                 self.assert_child_stopped()
                 if docker:
                     self.assert_no_containers()
+
+    def test_tokens_of_the_result(self):
+        """The sum over the models of the last result event, whatever the status."""
+        early = {"claude-a": model_usage(9, 9, 9, 9)}
+        for mode, expect, usage in (
+            ("early-result", "finished", [early, USAGE]),
+            ("wrong", "check-failed", [USAGE]),
+            ("gives-up", "stopped", [USAGE]),
+        ):
+            with self.subTest(mode=mode, usage=usage):
+                self.setUp()
+                self.make_repo()
+                result = self.run_runner(
+                    mode, expect, FAKE_EVENTS=json.dumps(LOG_EVENTS), FAKE_USAGE=json.dumps(usage)
+                )
+                self.assertEqual(result["tokens"], USAGE_TOKENS)
+                self.assertEqual(result["cost_usd"], 1.5)
+
+    def test_tokens_of_the_log(self):
+        """No totals of the agent: each message of the log once, with the subagents.
+        A timeout and a signal: test_timeout and test_interrupted."""
+        for mode in ("no-result", "gives-up"):
+            with self.subTest(mode=mode):
+                self.setUp()
+                self.make_repo()
+                result = self.run_runner(mode, "stopped", FAKE_EVENTS=json.dumps(LOG_EVENTS))
+                self.assertEqual(result["tokens"], LOG_TOKENS)
+
+    def test_tokens_choose_the_result(self):
+        """The last result with a filled `modelUsage`; without one – the log."""
+        log = self.tmp / "run.jsonl"
+        for usages, expect in (
+            ([USAGE, None], USAGE_TOKENS),
+            ([USAGE, {}], USAGE_TOKENS),
+            ([None], LOG_TOKENS),
+            ([{}], LOG_TOKENS),
+        ):
+            with self.subTest(usages=usages):
+                events = LOG_EVENTS + [{"type": "result", "modelUsage": use} for use in usages]
+                log.write_text("".join(json.dumps(event) + "\n" for event in events))
+                self.assertEqual(load_runner().count_tokens(log), expect)
+
+    def test_tokens_of_a_strange_log(self):
+        """Lines of another shape count as nothing, the numbers next to them count."""
+        self.make_repo()
+        events = [
+            "[1]", "not json", '{"type": "assistant", "mess',
+            {"type": "assistant"},
+            {"type": "assistant", "message": {"id": ["x"], "usage": [1]}},
+            {"type": "assistant", "message": {"id": "msg_3", "usage": {
+                "input_tokens": "7", "output_tokens": None, "cache_read_input_tokens": True}}},
+            {"type": "result", "modelUsage": [1]},
+            *LOG_EVENTS,
+        ]  # fmt: skip
+        result = self.run_runner("gives-up", "stopped", FAKE_EVENTS=json.dumps(events))
+        self.assertEqual(result["tokens"], LOG_TOKENS)
+        self.assertEqual(result["notes"], [])
+
+    def test_tokens_without_agent_events(self):
+        log = self.tmp / "run.jsonl"
+        for text in (b"", b"docker: no such image \xff\n"):
+            log.write_bytes(text)
+            self.assertIsNone(load_runner().count_tokens(log))
+        log.write_bytes(b'\xff\n{"type": "system", "subtype": "init"}\n')
+        self.assertEqual(load_runner().count_tokens(log), tokens(0, 0, 0, 0, source="log"))
+
+    def test_tokens_are_not_counted(self):
+        self.make_repo()
+        result = self.run_runner("breaks-log", "stopped", "not closed")
+        self.assertIsNone(result["tokens"])
+        self.assertIn("the tokens are not counted", " ".join(result["notes"]))
 
     def test_limit(self):
         self.make_repo()
@@ -2453,12 +2570,13 @@ class RunnerTest(unittest.TestCase):
 
     def test_interrupted(self):
         self.make_repo()
-        process = self.start("hang")
+        process = self.start("hang", FAKE_EVENTS=json.dumps(LOG_EVENTS))
         self.wait_for_child()
         time.sleep(1)
         process.send_signal(signal.SIGTERM)
         result = self.finish(process)
         self.assertEqual(result["status"], "stopped")
+        self.assertEqual(result["tokens"], LOG_TOKENS)
         self.assertIn("SIGTERM", result["reason"])
         self.assert_child_stopped()
 
