@@ -4,7 +4,7 @@ status: next
 priority: 14
 created: 2026-12-23
 milestone: factory-remote
-depends: runner-usage
+depends: runner-tokens-after-result
 ---
 
 # Расход токенов за период: лидер, субагенты, runner, /retro
