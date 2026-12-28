@@ -1,7 +1,7 @@
 ---
 title: "Обновление workflow и локальные правки проекта"
 status: next
-priority: 28
+priority: 16
 created: 2026-12-19
 milestone: factory-remote
 ---

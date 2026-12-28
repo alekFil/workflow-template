@@ -1,7 +1,7 @@
 ---
 title: "Хостинг при установке: HOSTING и настройка веток в SETUP.md"
 status: next
-priority: 44
+priority: 29
 created: 2026-11-28
 milestone: template-base
 ---

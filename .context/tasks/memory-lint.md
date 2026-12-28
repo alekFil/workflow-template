@@ -1,7 +1,7 @@
 ---
 title: "Проверка памяти Claude и handoff в /retro"
 status: next
-priority: 31
+priority: 20
 created: 2026-12-28
 milestone: factory-remote
 ---

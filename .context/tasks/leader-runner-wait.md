@@ -1,7 +1,7 @@
 ---
 title: "Лидер присылает уведомление, когда ждет владельца"
 status: next
-priority: 24
+priority: 13
 created: 2026-12-18
 milestone: factory-remote
 ---

@@ -1,7 +1,7 @@
 ---
 title: "Runner на общем сервере: свое состояние прогона"
 status: next
-priority: 19
+priority: 10
 created: 2026-12-19
 milestone: factory-remote
 ---

@@ -1,7 +1,7 @@
 ---
 title: "Runner: карточка и новый ADR первым коммитом"
 status: next
-priority: 30
+priority: 19
 created: 2026-12-28
 milestone: factory-remote
 ---

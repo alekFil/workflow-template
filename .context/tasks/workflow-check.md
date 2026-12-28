@@ -1,7 +1,7 @@
 ---
 title: "Один перечень скиллов на слой вместо пяти"
 status: next
-priority: 37
+priority: 24
 created: 2026-12-12
 milestone: template-base
 ---
