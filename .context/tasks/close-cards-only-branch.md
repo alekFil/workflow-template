@@ -1,7 +1,7 @@
 ---
 title: "/close: ветка только с карточками не закрывает задачу"
 status: next
-priority: 32
+priority: 15
 created: 2026-12-22
 milestone: factory-remote
 ---
