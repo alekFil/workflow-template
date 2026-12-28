@@ -1,7 +1,7 @@
 ---
 title: "Runner: изоляция агента без Docker"
 status: next
-priority: 17
+priority: 7
 created: 2026-12-17
 milestone: factory-project
 ---

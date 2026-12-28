@@ -1,7 +1,7 @@
 ---
 title: "/lead: задача для коллеги через issue"
 status: next
-priority: 46
+priority: 31
 created: 2026-12-28
 milestone: factory-team
 ---

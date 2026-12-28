@@ -1,7 +1,7 @@
 ---
 title: "Runner: время агента в result.json"
 status: next
-priority: 20
+priority: 11
 created: 2026-12-22
 milestone: factory-remote
 ---

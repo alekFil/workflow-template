@@ -1,7 +1,7 @@
 ---
 title: "Runner: срок хранения песочниц"
 status: next
-priority: 16
+priority: 6
 created: 2026-12-22
 milestone: factory-remote
 ---

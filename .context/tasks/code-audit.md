@@ -1,7 +1,7 @@
 ---
 title: "Периодический аудит кода с картой рефакторинга"
 status: next
-priority: 30
+priority: 18
 created: 2026-12-19
 milestone: factory-remote
 waits: конец milestone или лидер, который неделю работает без владельца

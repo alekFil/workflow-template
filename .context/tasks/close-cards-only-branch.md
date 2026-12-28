@@ -1,7 +1,7 @@
 ---
 title: "/commit: ветка только с карточками не берет slug карточки"
 status: next
-priority: 15
+priority: 3
 created: 2026-12-22
 milestone: factory-remote
 ---

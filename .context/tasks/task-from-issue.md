@@ -1,7 +1,7 @@
 ---
 title: "Карточка исполнителя из issue"
 status: next
-priority: 47
+priority: 32
 created: 2026-12-28
 milestone: factory-team
 ---

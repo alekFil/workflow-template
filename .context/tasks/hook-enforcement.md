@@ -1,7 +1,7 @@
 ---
 title: "Хук: нет push ветки задачи без статуса finished"
 status: next
-priority: 27
+priority: 15
 created: 2026-11-26
 milestone: factory-remote
 ---

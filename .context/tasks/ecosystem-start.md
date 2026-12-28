@@ -1,7 +1,7 @@
 ---
 title: "Экосистема проектов: перечень, контракты, лидеры по запросу"
 status: next
-priority: 40
+priority: 26
 created: 2026-12-28
 milestone: factory-remote
 ---
