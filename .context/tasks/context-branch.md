@@ -1,6 +1,6 @@
 ---
 title: "Ветка контекста: один PR в день для правок без задачи"
-status: next
+status: in-progress
 priority: 1
 milestone: template-base
 created: 2026-12-28
@@ -150,3 +150,132 @@ created: 2026-12-28
 - Частей: 1.
 - Время runner: 60–80 мин, больше `RUNNER_TIMEOUT=60`.
 - Слияний владельца: 1.
+
+## Plan
+
+### Context
+
+Команды `context-branch` и `context-commit` в `workflow.sh` дают скиллам одну ветку
+контекста на все правки без карточки в `MERGE_MODE=pr`. Скиллы `/commit`, `/close`,
+`/roadmap`, `/summary`, `/lead` и правило `branching.md` описывают, когда их вызывать.
+Depends on: `merge-state`, `finish-merge` (`is_merged`) в `workflow.sh`.
+Data volume: число локальных веток `feature/context-*` – единицы; один `ls-remote` и
+один `fetch` на вызов.
+
+### What to implement
+
+1. `workflow.sh`: настройки `MERGE_MODE` (по умолчанию `local`), функция ветки
+   интеграции (`dev` при `BRANCH_MODEL=dev`, иначе `main`). Проверка `is_merged`
+   разделяется: новая функция `contains_work <rev> <target>` проверяет коммит,
+   `is_merged` вызывает ее для `refs/heads/<branch>`. Поведение `merge-state` и
+   `finish-merge` не меняется.
+2. `workflow.sh context-branch`:
+   - отказ с кодом 1 при `MERGE_MODE` не `pr` (сообщение называет
+     `MERGE_MODE=local`) и при `PROFILE` не `project` (devmeta: как сейчас);
+   - `WORKFLOW_DATE` проверяется по шаблону `YYYY-MM-DD`;
+   - один `ls-remote origin` на `refs/heads/feature/context-*` и один `fetch` ветки
+     интеграции и запушенных веток контекста в `refs/remotes/origin/*`; ошибка сети –
+     код 1;
+   - локальная ветка `feature/context-<дата>[-N]` открыта, если она не закончена.
+     Закончена: upstream ветки – она сама (`branch.<b>.merge`), и на `origin` ее нет,
+     или ее версия на `origin` удовлетворяет `contains_work` в
+     `origin/<ветка интеграции>`;
+   - печать имени по контракту карточки, суффиксы `-2`, `-3` при занятом имени.
+3. `workflow.sh context-commit -m <тема> [-m <абзац>]... [--] <путь>...`:
+   - правка путей считается во временном индексе: `read-tree HEAD`, `add -A -- <пути>`,
+     `diff --cached --binary --no-renames HEAD`; пустая правка – отказ;
+   - текущая ветка – открытая ветка контекста: `git add -A -- <пути>` и
+     `git commit -- <пути>`; при ошибке индекс восстанавливается из копии;
+   - иначе коммит строится plumbing-командами на кончике ветки контекста:
+     `git apply --cached --3way` во временный индекс, `commit-tree`. Новая ветка
+     создается от `origin/<ветка интеграции>`; перед правкой в нее переходят
+     незапушенные коммиты законченных веток (UC9): коммиты после запушенной версии.
+     Запушенная версия – ветка на `origin`, иначе `refs/remotes/origin/<b>`, иначе
+     самый новый коммит ветки, который `contains_work` находит в ветке интеграции
+     (squash и удаленная ветка после `fetch --prune`). Коммит без изменения дерева
+     пропускается. Автор и сообщение коммита сохраняются;
+   - plumbing-коммит правки запускает хуки `pre-commit` (с временным индексом) и
+     `commit-msg` через `git hook run --ignore-missing`; отказ хука – отказ команды;
+   - ветка интеграции или законченная ветка контекста: названные пути возвращаются к
+     HEAD, `update-ref` ветки контекста, `git checkout` на нее; отказ checkout –
+     откат: ссылка, индекс из копии, `git apply` правки в рабочую копию;
+   - другая ветка: `update-ref` ветки контекста, названные пути возвращаются к HEAD в
+     индексе и рабочей копии;
+   - правка не ложится (`apply --3way` с ошибкой) – отказ до любых изменений;
+   - пути задаются относительно корня репозитория, как в заголовке `workflow.sh`;
+   - команда не пушит и не задает upstream новой ветке.
+4. Тест `scripts/tests/workflow-context.sh` (bare `origin` + клон, как
+   `workflow-finish-merge.sh`), добавлен в `RUNNER_CHECK`.
+5. Копия `workflow.sh` в `template/.claude/scripts/workflow.sh` (файлы одинаковы).
+6. `/close <ветка>`: шаг 1 для `feature/context-*` вызывает
+   `workflow.sh context-branch`; другое имя в выводе значит, что ветка закончена –
+   отчет о незапушенных коммитах, без push. Названная ветка не текущая: шаг 2
+   проверяет только ее, rebase идет во временном `git worktree`, который удаляется
+   после push. Текущая ветка и рабочая копия не меняются.
+7. Тексты обоих слоев: `branching.md` (разделы «Merge mode», «No direct commits in
+   `pr`», «Never without an explicit request»: push и `--force-with-lease` ветки
+   контекста), `commit`, `close` (шаги 1, 2, 4, 5, 6, «Constraints»), `roadmap` (шаг 1),
+   `summary` (шаги 1, 5, 7), `lead` («своя работа во время очереди»),
+   `template/WORKFLOW.md` (таблица команд, раздел «Branches»).
+
+### Files
+
+Create:
+
+- `scripts/tests/workflow-context.sh`
+
+Edit:
+
+- `.claude/scripts/workflow.sh`, `template/.claude/scripts/workflow.sh` – две команды,
+  `contains_work`, справка в заголовке
+- `.claude/workflow.conf` – `RUNNER_CHECK` с новым тестом
+- `.claude/rules/branching.md`, `template/.claude/rules/branching.md` – разделы
+  «Merge mode», «No direct commits in `pr`», «Never without an explicit request»
+- `.claude/skills/commit/SKILL.md`, `template/.claude/skills/commit/SKILL.md` –
+  раскладка по веткам, вызов `context-commit`
+- `.claude/skills/close/SKILL.md`, `template/.claude/skills/close/SKILL.md` –
+  аргумент `<ветка>`, законченная ветка контекста, временный worktree, заголовок PR,
+  подсказка, push ветки контекста в «Constraints»
+- `.claude/skills/roadmap/SKILL.md`, `template/.claude/skills/roadmap/SKILL.md` – шаг 1
+- `.claude/skills/summary/SKILL.md`, `template/.claude/skills/summary/SKILL.md` –
+  ветка контекста вместо `feature/summary-<дата>`
+- `.claude/skills/lead/SKILL.md`, `template/.claude/skills/lead/SKILL.md` – своя
+  работа во время очереди
+- `template/WORKFLOW.md` – `/commit`, `/close`, раздел «Branches»
+
+### Constraints
+
+- Obvious bug or tech debt directly on the path: fix and document in "Changes along
+  the way".
+- Non-obvious or affects architecture: stop, describe options, wait for owner's
+  choice.
+- `merge-state`, `watch-merge`, `finish-merge` для веток задач не меняются: тест
+  `workflow-finish-merge.sh` проходит без правок.
+- Отказ `context-commit` не меняет ветки, HEAD, индекс и рабочую копию; тест
+  сравнивает снимок до и после.
+- Плейсхолдеры `template/` не трогаются.
+
+### Verification
+
+- `bash scripts/tests/workflow-context.sh` – проверки: отказ при `MERGE_MODE=local`;
+  имя по `WORKFLOW_DATE`; суффикс при имени, занятом локально и на `origin`; UC1 с
+  `main` (переход, другие файлы переходят, `main` не двигается, нет upstream); UC2
+  (второй коммит в ту же ветку); UC3 с ветки задачи (HEAD, индекс, другие файлы без
+  изменений, путь равен HEAD); правка поверх более раннего коммита того же файла;
+  отказ при правке, которая не ложится, и при checkout, который блокируют другие
+  файлы – снимок без изменений; удаленный файл; две открытые ветки – отказ; `origin`
+  не отвечает – отказ; законченная ветка после fast-forward, merge commit, rebase,
+  squash и удаления на `origin`; UC9 – незапушенные коммиты в новой ветке; UC9
+  после squash, удаления ветки на `origin`, `fetch --prune` и нового коммита `main`
+  в том же файле; текущая ветка – законченная ветка контекста; отказ
+  `context-commit` при `MERGE_MODE=local`; отказ хука `pre-commit`.
+- `diff .claude/scripts/workflow.sh template/.claude/scripts/workflow.sh` – пусто.
+- `RUNNER_CHECK` из `.claude/workflow.conf` проходит целиком.
+- `diff` каждой пары скиллов и правил корня и `template/` – только прежние различия.
+- `grep -rn '—'` по измененным файлам – пусто; добавленные строки прозы `.md` вне
+  таблиц и блоков кода не длиннее 88 символов.
+
+### Changes along the way
+
+- `.context/blueprint.md` перечисляет команды `workflow.sh`. Это curated singleton:
+  правку предлагает `/sync` после согласия владельца, задача ее не делает.
