@@ -43,10 +43,32 @@ one.
 
 ### 3. Show the list of changes and ask for confirmation
 
-In `MERGE_MODE=pr`, if the code repository is on `main` or `dev`, the commit goes to
-a new branch (`.claude/rules/branching.md`, «No direct commits in `pr`»). Choose
-`feature/<slug>`: the slug of the card being worked on, otherwise a short name of the
-change. Print the branch above the list. `--force` does not lift this rule.
+In `MERGE_MODE=pr` with `PROFILE=project` sort every change by its branch
+(`.claude/rules/branching.md`, «No direct commits in `pr`»). Print the branch above
+each group of the list. `--force` does not lift these rules.
+
+| Change                                              | Branch                                 |
+| --------------------------------------------------- | -------------------------------------- |
+| Code and card of the current task                   | the current task branch                |
+| The card of a task taken now, from `main` or `dev`  | new `feature/<slug>`, its first commit |
+| An edit of a card that has an open task branch      | that task branch                       |
+| Any other change without a task card                | the context branch                     |
+
+- Other changes without a task card: cards for later, `/roadmap`, discussions,
+  summaries, ADRs, a fix without a card.
+- The context branch is the output of `.claude/scripts/workflow.sh context-branch`.
+  The command fails when `origin` does not answer or two context branches are open:
+  report its message and stop.
+- A card has an open task branch when a local branch `feature/<slug>`,
+  `hotfix/<slug>` or the card's `branch:` exists. If it is not the current branch,
+  ask the owner where the edit goes, also with `--force`.
+- A card deleted as done (`/roadmap`: "Done") goes to the context branch with
+  its `Closes-Task:` trailer.
+
+With `MERGE_MODE=local`, or in devmeta profiles, there is no context branch: commit on
+the current branch. In devmeta profiles, in `MERGE_MODE=pr`, a code change
+on `main` or `dev` of `code/` goes to a new branch `feature/<slug>`: the slug of the
+card being worked on, otherwise a short name of the change.
 
 With `--force` – print the list and go on to step 4 without waiting.
 
@@ -61,8 +83,8 @@ Confirm or clarify what to include.
 
 With one repository – one list. Wait for explicit confirmation.
 
-If step 3 named a new branch, create it now from the integration branch. Uncommitted
-changes move with it:
+If step 3 named a new task branch, create it now from the integration branch.
+Uncommitted changes move with it:
 
 ```bash
 git -C <CODE_DIR> fetch <remote>
@@ -71,6 +93,25 @@ git -C <CODE_DIR> switch --no-track -c feature/<slug> <remote>/<integration bran
 
 If git refuses because the changes conflict, or the local integration branch has
 commits that are not on the remote – stop and report. Never stash or reset.
+
+Changes for the context branch are committed only by `context-commit`, one call per
+commit of step 4, with the paths of that commit relative to the repository root:
+
+```bash
+.claude/scripts/workflow.sh context-commit -m "docs: card usage-alerts" \
+  -m "Why: ..." -- .context/tasks/usage-alerts.md
+```
+
+- From the integration branch or a finished context branch, the command commits into
+  the context branch and moves the owner there. The other uncommitted files move
+  along and stay uncommitted.
+- From a task branch it commits without a checkout: the task branch stays, the paths
+  return to its HEAD in the work tree and the index. Make the commits of the task
+  branch first, then the context commits.
+- On the open context branch it is a usual commit of the paths.
+- If it refuses (the change does not apply to the context branch, other files block
+  the switch, a hook), it changes nothing: report its output and stop. Never stash or
+  reset.
 
 ### 4. Determine commit type and order
 
@@ -113,7 +154,13 @@ cosmetic changes.
 
 ```text
 Committed: {commit message}
+Context branch: feature/context-<date>, <N> commits after the last /close
 ```
+
+The second line only when a commit went to the context branch: `<N>` is
+`git rev-list --count <context branch> --not origin/<integration branch>
+origin/<context branch>`; without `origin/<context branch>` (never pushed) leave it
+out.
 
 ## Intermediate commits
 
@@ -126,5 +173,5 @@ After creating or modifying files within a task, offer:
 
 ## Constraints
 
-- Do not `git push` unless the branch rules allow it (`.claude/rules/branching.md`)
+- Do not `git push`: `/close` pushes branches (`.claude/rules/branching.md`)
 - Wait for confirmation before committing, unless the owner passed `--force`

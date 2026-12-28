@@ -60,8 +60,8 @@ run only when you type them; the rest Claude may also start on a matching reques
 | `/lead`          | `[request]` or `[slug]`               | From your words to a pull request: card, acceptance script, second opinion, your «yes», runner, review                                |
 | `/go`            | `[task]` or `next N`                  | After the discussion: plan, `/check-plan`, code, polish, verify with `/code-review`, commit, close – without stops                    |
 | `/polish`        | `[path]`, `--staged` or `--all`       | Clean up generated code – built-in `simplify` + rules from `.claude/rules/`                                                           |
-| `/commit`        | `[--force] [what to include]`         | Show diff → wait for confirmation (`--force` – no wait) → commit                                                                      |
-| `/close`         | `[--force]`                           | Delete the card, then merge the branch, or open a pull request and finish after its merge                                             |
+| `/commit`        | `[--force] [what to include]`         | Show diff → wait for confirmation (`--force` – no wait) → commit; with `pr` a change without a task goes to the context branch        |
+| `/close`         | `[<branch>] [--force]`                | Delete the card, then merge the branch, or open a pull request and finish after its merge; `<branch>` – close it from another branch  |
 | `/report`        |                                       | Write `.context/status.md` (not committed)                                                                                            |
 | `/sync`          |                                       | Compare code with documentation, suggest edits                                                                                        |
 | `/summary`       | `[note]`                              | After a task or release: report, sync, commit, close – without stops                                                                  |
@@ -81,6 +81,8 @@ Helper script:
 .claude/scripts/workflow.sh bootstrap   # devmeta: clone code/, install the leak guard
 .claude/scripts/workflow.sh finish-merge <branch> <target>   # after a merge: update target, delete branch, attempts, task branches of a batch
 .claude/scripts/workflow.sh update [--yes]   # update the workflow files from the template
+.claude/scripts/workflow.sh context-branch   # pr: the context branch of the next change without a task
+.claude/scripts/workflow.sh context-commit -m <subject> -- <path>...   # pr: commit the paths into the context branch
 ```
 
 ## Branches
@@ -105,7 +107,17 @@ GitHub or GitLab is taken from the address of `origin`; for a self-hosted server
 neutral domain set `HOSTING` in `.claude/workflow.conf`. Without `gh`, on GitHub you
 open the pull request by a link from Claude.
 
-With `pr`, Claude does not commit to `main` or `dev`: `/commit` creates a task branch.
+With `pr`, Claude does not commit to `main` or `dev`. A change without a task card
+(cards for later, `/roadmap`, discussions, summaries, ADRs, a fix without a card) goes
+to the context branch `feature/context-<date>`: one branch for the changes of one or
+several days. `/commit` puts the change there: from the integration branch (`main`, or
+`dev` in the dev model) you move to the context branch, from a task branch you stay
+where you are. `/commit` never pushes.
+`/close` on the context branch, or `/close feature/context-<date>` from another branch,
+pushes it and opens one pull request; a repeated `/close` updates it. After the merge
+the next change starts a new context branch. With `local`, changes without a task go
+straight to `main` or `dev`.
+
 Claude never pushes `main`, `dev` or tags and never merges `dev` → `main`.
 
 ## Runner
