@@ -29,7 +29,12 @@ from pathlib import Path
 SOURCES = ("compact", "clear")
 HANDOFF = Path(".context/notes/handoff.md")
 MAX_CHARS = 10_000
-CUT_MARK = "\n[handoff truncated]"
+# The session that sees the mark repairs the file: no other check watches its size.
+CUT_MARK = (
+    "\n[handoff truncated: .context/notes/handoff.md is over the limit and its end is"
+    " lost. Read the whole file and rewrite it as the current state only, by /lead,"
+    " section \"Handoff\".]"
+)
 
 SCRIPT = ".claude/scripts/session-handoff.py"
 COMPACT_WINDOW = 400_000

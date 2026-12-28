@@ -93,8 +93,14 @@ class HookTest(unittest.TestCase):
         text = self.context()
         self.assertLessEqual(len(text), 10_000)
         self.assertTrue(text.startswith("- Communication: Russian\nжжж"))
+        # The session learns that the file is cut and how to repair it.
+        self.assertIn("handoff truncated", text)
+        self.assertIn('rewrite it as the current state only, by /lead, section "Handoff"', text)
+        self.assertTrue(text.endswith("]"))
         self.handoff("x" * (10_000 - len("- Communication: Russian\n")))
-        self.assertEqual(len(self.context()), 10_000)
+        text = self.context()
+        self.assertEqual(len(text), 10_000)
+        self.assertNotIn("handoff truncated", text)
 
     def test_bad_input_exits_zero(self):
         self.handoff("state")
