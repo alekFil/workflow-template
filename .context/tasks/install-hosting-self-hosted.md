@@ -1,6 +1,6 @@
 ---
 title: "Установка задает HOSTING для своего домена GitLab"
-status: next
+status: rejected
 priority: 40
 created: 2026-12-19
 milestone: template-base
@@ -29,3 +29,8 @@ milestone: template-base
    `gitlab`. Нужно: вопрос `WT_MERGE_MODE` в `INSTALL.md` говорит, что `pr`
    работает с GitHub и GitLab, а для своего домена задает `HOSTING`.
    → install-hosting-self-hosted
+
+## Reason
+
+2026-12-28, `/roadmap`: merged into `hosting-setup-reference` – обе карточки
+настраивают хостинг при установке, один PR в `INSTALL.md` и `SETUP.md`.

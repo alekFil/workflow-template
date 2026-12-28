@@ -1,10 +1,9 @@
 ---
 title: "Лидер начинает каждую задачу с чистого контекста"
-status: next
+status: rejected
 priority: 16
 created: 2026-12-19
 milestone: factory-remote
-depends: lead-task-subagent, runner-usage, usage-report
 ---
 
 # Лидер начинает каждую задачу с чистого контекста
@@ -28,3 +27,8 @@ runner стоило в 2–3 раза больше кода: каждый ход
 
 Готово, когда день работы лидера на 5–10 задачах тратит на управление не больше
 доли runner, и `/retro` показывает обе доли.
+
+## Reason
+
+2026-12-28, `/roadmap`: merged into `lead-task-subagent` – осталось одно дело, п. 6
+(абзац в `WORKFLOW.md`), и цель карточки. Цель проверяет `usage-report`.

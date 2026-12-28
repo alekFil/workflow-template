@@ -4,6 +4,8 @@ status: next
 priority: 31
 created: 2026-12-12
 milestone: factory-remote
+waits: решение владельца по находке 2 (карточка и ADR первым коммитом)
+blocks: ничего
 ---
 
 # Сократить организационную работу workflow
