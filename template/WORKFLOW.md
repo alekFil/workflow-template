@@ -582,12 +582,14 @@ then `tmux kill-session -t <project>`.
 A long leader session loses details when Claude Code compacts its context: your
 decisions, merge request numbers, the state of a batch. The leader keeps them in the
 handoff file `.context/notes/handoff.md`. `.context/notes/` is not in git, so the file
-never goes into a merge request.
+never goes into a merge request. The file holds the current state, not a log: after
+each task the leader rewrites it and removes what is closed.
 
 After a compaction and after `/clear` the hook `.claude/scripts/session-handoff.py`
 gives the new context two things: the `Communication:` line of `CLAUDE.md` and the
-text of the handoff file, at most 10 000 characters. Without the handoff file the
-hook adds nothing. A new session (`startup`) and a resumed one (`resume`) do not get
+text of the handoff file, at most 10 000 characters. A longer file is cut, and a mark
+at the end asks the session to rewrite it. Without the handoff file the hook adds
+nothing. A new session (`startup`) and a resumed one (`resume`) do not get
 the file. The hook needs `python3`; without it the session starts as usual.
 
 The installer writes the hook into `.claude/settings.json` and sets the compaction
