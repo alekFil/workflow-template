@@ -317,6 +317,41 @@ expect_eq "$(g log --format=%s origin/main..feature/context-2026-12-28-2 | tr '\
 expect_eq "$(g show feature/context-2026-12-28-2:card.md | sed -n '2p;8p' | tr '\n' ' ')" \
     "TWO eight " "card"
 
+# 10a. The finished branch stays after its commits moved: a later new branch does not
+# move them again when the integration branch has them, also after an edit of the same
+# lines; an empty commit after the push is skipped.
+CASE="carry-once"
+setup carry-once
+g checkout -q -b feature/t
+echo "c1" > "$REPO/c1.md"
+wf context-commit -m "docs: c1" c1.md
+expect_ok
+push_branch feature/context-2026-12-28
+g checkout -q feature/context-2026-12-28
+sed -i 's/^5$/five/' "$REPO/card.md"
+wf context-commit -m "docs: line 5" card.md
+expect_ok
+g commit -q --allow-empty -m "empty"
+g checkout -q feature/t
+hosting merge feature/context-2026-12-28
+echo "c2" > "$REPO/c2.md"
+wf context-commit -m "docs: c2" c2.md
+expect_ok
+expect_eq "$(g log --format=%s origin/main..feature/context-2026-12-28-2 | tr '\n' ' ')" \
+    "docs: c2 docs: line 5 " "commits of the second branch"
+g checkout -q feature/context-2026-12-28-2
+sed -i 's/^five$/FIVE/' "$REPO/card.md"
+wf context-commit -m "docs: line 5 again" card.md
+expect_ok
+g checkout -q feature/t
+push_branch feature/context-2026-12-28-2
+hosting merge feature/context-2026-12-28-2
+echo "c3" > "$REPO/c3.md"
+wf context-commit -m "docs: c3" c3.md
+expect_ok
+expect_eq "$(g log --format=%s origin/main..feature/context-2026-12-28-3 | tr '\n' ' ')" \
+    "docs: c3 " "commits of the third branch"
+
 # 11. A pre-commit hook that refuses: nothing changes.
 CASE="hook"
 setup hook

@@ -33,8 +33,9 @@
 #   workflow.sh context-commit -m <subject> [-m <paragraph>]... [--] <path>...
 #                           MERGE_MODE=pr: commit the change of the paths (relative
 #                           to the repository root) into the context branch; from the
-#                           integration branch switch to it, from another branch keep
-#                           the branch and return the paths to its HEAD; never push
+#                           integration branch or a finished context branch switch to
+#                           it, from another branch keep the branch and return the
+#                           paths to its HEAD; never push
 #
 # Settings come from .claude/workflow.conf (shell syntax) at the repository root.
 # Generated files are never edited by hand: on a merge conflict, rerun the command.
@@ -612,13 +613,12 @@ context_need() {
 # Sort the local context branches into open (CTX_OPEN) and finished (CTX_DONE) ones.
 # A branch is finished when it was pushed (its upstream is the branch itself) and
 # origin has it no more, or its version on origin is in the integration branch.
-# CTX_PUSHED holds the pushed version of a finished branch when git still knows it.
+# The fetch leaves the version on origin in refs/remotes/origin/<branch>.
 context_scan() {
     local b there fetch=() locals
     CTX_INT=$(integration_branch)
     CTX_OPEN=()
     CTX_DONE=()
-    declare -gA CTX_PUSHED=()
     CTX_HEADS=$(GIT_TERMINAL_PROMPT=0 git ls-remote origin "refs/heads/feature/context-*" 2>/dev/null) \
         || die "origin does not answer – nothing is changed."
     locals=$(git for-each-ref --format='%(refname)' refs/heads/feature/ \
@@ -636,12 +636,8 @@ context_scan() {
             continue
         fi
         there=$(remote_tip "$b")
-        if [ -z "$there" ]; then
+        if [ -z "$there" ] || contains_work "$there" "refs/remotes/origin/$CTX_INT"; then
             CTX_DONE+=("$b")
-            CTX_PUSHED[$b]=$(git rev-parse -q --verify "refs/remotes/origin/$b" || true)
-        elif contains_work "$there" "refs/remotes/origin/$CTX_INT"; then
-            CTX_DONE+=("$b")
-            CTX_PUSHED[$b]=$there
         else
             CTX_OPEN+=("$b")
         fi
@@ -691,15 +687,17 @@ tree_with_patch() {
 }
 
 # Print the new tip after the unpushed commits of the finished context branches are
-# put on the tip $1 (UC9). The pushed version of a branch that git no longer knows is
+# put on the tip $1 (UC9). The pushed version is refs/remotes/origin/<branch>. The
+# pushed version of a branch that git no longer knows (pruned after the deletion) is
 # its newest commit whose work is in the integration branch. When no commit of the
 # branch is there (deleted without a merge), pushed and unpushed commits cannot be told
-# apart: none moves, the branch keeps them. A commit that changes nothing on the tip
-# (its work is already in) is skipped.
+# apart: none moves, the branch keeps them. A commit whose patch the integration branch
+# already has (git cherry), or that changes nothing on the tip, is skipped: a finished
+# branch stays and is seen again by the next new context branch.
 carry_unpushed() {
-    local tip="$1" b pushed c tree range
+    local tip="$1" b pushed c tree range an ae ad merged
     for b in ${CTX_DONE[@]+"${CTX_DONE[@]}"}; do
-        pushed=${CTX_PUSHED[$b]:-}
+        pushed=$(git rev-parse -q --verify "refs/remotes/origin/$b" || true)
         if [ -z "$pushed" ]; then
             for c in $(git rev-list --first-parent "refs/heads/$b"); do
                 if contains_work "$c" "refs/remotes/origin/$CTX_INT"; then
@@ -714,15 +712,18 @@ carry_unpushed() {
         fi
         range=("refs/heads/$b" --not "refs/remotes/origin/$CTX_INT")
         [ -n "$pushed" ] && range+=("$pushed")
+        merged=$(git cherry "refs/remotes/origin/$CTX_INT" "refs/heads/$b" | sed -n 's/^- //p')
         for c in $(git rev-list --reverse --no-merges "${range[@]}"); do
+            grep -qx "$c" <<< "$merged" && continue
             git diff-tree -p --binary --full-index --no-renames "$c^" "$c" > "$CTX_TMP/carry.patch"
+            # An empty commit has no patch to apply.
+            [ -s "$CTX_TMP/carry.patch" ] || continue
             tree=$(tree_with_patch "$tip" "$CTX_TMP/carry.patch") \
                 || die "Commit $(git rev-parse --short "$c") of $b does not apply to a new context branch – nothing is changed."
             [ "$tree" = "$(git rev-parse "$tip^{tree}")" ] && continue
             git log -1 --format=%B "$c" > "$CTX_TMP/carry.msg"
-            tip=$(GIT_AUTHOR_NAME=$(git log -1 --format=%an "$c") \
-                GIT_AUTHOR_EMAIL=$(git log -1 --format=%ae "$c") \
-                GIT_AUTHOR_DATE=$(git log -1 --format=%ad --date=raw "$c") \
+            { read -r an; read -r ae; read -r ad; } < <(git log -1 --format='%an%n%ae%n%ad' --date=raw "$c")
+            tip=$(GIT_AUTHOR_NAME=$an GIT_AUTHOR_EMAIL=$ae GIT_AUTHOR_DATE=$ad \
                 git commit-tree "$tree" -p "$tip" -F "$CTX_TMP/carry.msg")
         done
     done
@@ -748,7 +749,7 @@ context_usage() {
 }
 
 context_commit() {
-    local msgs=() paths=() cur head tip old tree new index mode m
+    local msgs=() paths=() cur head tip old tree new index
     while [ $# -gt 0 ]; do
         case "$1" in
             -m)
@@ -811,26 +812,21 @@ context_commit() {
     if [ "$tree" = "$(git rev-parse "$tip^{tree}")" ]; then
         die "$CTX_NAME already holds this change – nothing is changed."
     fi
-    : > "$CTX_TMP/msg"
-    for m in "${msgs[@]}"; do
-        [ -s "$CTX_TMP/msg" ] && printf '\n' >> "$CTX_TMP/msg"
-        printf '%s\n' "$m" >> "$CTX_TMP/msg"
-    done
+    # Paragraphs as git commit -m makes them; the hooks see the cleaned message.
+    printf '%s\n\n' "${msgs[@]}" | git stripspace > "$CTX_TMP/msg"
     # git commit runs these hooks; commit-tree does not, so run them here.
     GIT_INDEX_FILE="$CTX_TMP/index" git hook run --ignore-missing pre-commit \
         || die "The pre-commit hook refused – nothing is changed."
     git hook run --ignore-missing commit-msg -- "$CTX_TMP/msg" \
         || die "The commit-msg hook refused – nothing is changed."
-    git stripspace < "$CTX_TMP/msg" > "$CTX_TMP/msg.clean"
-    new=$(git commit-tree "$tree" -p "$tip" -F "$CTX_TMP/msg.clean")
+    new=$(git commit-tree "$tree" -p "$tip" -F "$CTX_TMP/msg")
 
-    mode=other
-    if [ "$cur" = "$CTX_INT" ] || [[ " ${CTX_DONE[*]-} " == *" $cur "* ]]; then
-        mode=switch
-    fi
     git update-ref "refs/heads/$CTX_NAME" "$new" "$old"
     paths_to_head
-    if [ "$mode" = switch ]; then
+    # From the integration branch or a finished context branch the owner moves along.
+    if [ "$cur" != "$CTX_INT" ] && [[ " ${CTX_DONE[*]-} " != *" $cur "* ]]; then
+        echo "Committed to $CTX_NAME: $(git log -1 --format='%h %s' "$new")"
+    else
         if ! git checkout -q "$CTX_NAME" 2>"$CTX_TMP/checkout.err"; then
             # Roll back: the branch, the index, the change in the work tree.
             if [ -n "$old" ]; then
@@ -843,9 +839,7 @@ context_commit() {
             sed 's/^/  /' "$CTX_TMP/checkout.err" >&2
             die "Other uncommitted files block the switch to $CTX_NAME – nothing is changed."
         fi
-    fi
-    echo "Committed to $CTX_NAME: $(git log -1 --format='%h %s' "$new")"
-    if [ "$mode" = switch ]; then
+        echo "Committed to $CTX_NAME: $(git log -1 --format='%h %s' "$new")"
         echo "Switched to $CTX_NAME."
     fi
 }
