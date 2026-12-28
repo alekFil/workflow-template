@@ -1,7 +1,7 @@
 ---
 title: "Runner: изоляция агента без Docker"
 status: next
-priority: 33
+priority: 17
 created: 2026-12-17
 milestone: factory-project
 ---
@@ -25,6 +25,40 @@ Runner запускает лидер, то есть Claude. Если Runner уп
 
 Кандидаты и проверка серверов 2026-12-18:
 `.context/discussions/2026-12-18-roadmap.md`, раздел «runner-isolation».
+
+## Второй сервер: devbox (2026-12-26)
+
+Владелец запускает Claude Code в devbox: контейнер Docker, выход наружу только через
+squid, нет доступа к корпоративной сети, к контейнерам и к самой машине. Внутри
+devbox своего Docker нет. Devbox защищает машину, но лидер и агент runner внутри него
+имеют одни права. При `RUNNER_ISOLATION=none` агент:
+
+- читает скрипт приемки в основной копии, заметки и транскрипты лидера в `~/.claude/`;
+- действует от имени лидера: вход в хостинг, токен подписки, push в основную копию;
+- меняет окружение вне клона (`~/.local`, общий `.venv`, `~/.gitconfig`), и
+  проверка «после» проходит. Защита `KEPT_CHECKS` по diff клона это не видит.
+
+Варианты по порядку проверки:
+
+1. `srt` из `@anthropic-ai/sandbox-runtime` (бета, открытый код). Runner запускает
+   агента через `srt claude`: под ограничения попадают Bash, Read/Edit, MCP и хуки.
+   `denyRead` закрывает основную копию, скрипты приемки и `~/.claude` лидера, запись
+   разрешена только в клон и каталог журнала, сеть – список доменов. Внутри
+   непривилегированного контейнера нужен `enableWeakerNestedSandbox`: агент видит
+   процессы. Документация:
+   https://code.claude.com/docs/en/sandbox-environments.md,
+   https://github.com/anthropics/sandbox-runtime. Первый шаг плана – проверить `srt`
+   внутри devbox.
+2. Отдельный пользователь Linux для агента внутри devbox (`useradd`, `sudo -u`).
+3. Sysbox на хосте (`--runtime=sysbox-runc`): внутри devbox работает свой `dockerd`,
+   Runner идет с `RUNNER_ISOLATION=docker`. Нужен root на хосте один раз, установка
+   перезапускает Docker. https://github.com/nestybox/sysbox
+
+Встроенная песочница Claude Code (`/sandbox`) не подходит: она ограничивает только
+Bash, а документация говорит «Bash sandboxing isn't a security boundary».
+
+Связано: `runner-accept-hidden` – при `none` в devbox это главная мера до этой
+карточки.
 
 Готово, когда задача из приемки `runner-single-task` прошла с новым способом на
 сервере без доступа к Docker, а проверка изнутри не нашла файлов владельца и входа в
