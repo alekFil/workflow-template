@@ -333,12 +333,24 @@ missing pin. A job only CI runs fails the pull request after the runner accepted
 
 ## Handoff
 
-After `/close` of a task, and after each task of a batch, write
-`.context/notes/handoff.md` (not in git). The first line is the language line of
-`CLAUDE.md`. Then: the decisions of the owner with their dates, the state of the
-batch, the open pull requests, the questions to the owner. The `SessionStart` hook of
-`.claude/settings.json` brings the file back after compaction and after `/clear`, so
-the session goes on without asking the owner again.
+After `/close` of a task, and after each task of a batch, rewrite
+`.context/notes/handoff.md` (not in git) as a whole. The file holds the current state
+only:
+
+- the first line: the language line of `CLAUDE.md`;
+- the decisions of the owner still in force, each with its date;
+- the state of the batch, if a batch runs;
+- the open pull requests and the watchers started for them;
+- the questions to the owner.
+
+Remove what is closed: merged pull requests, answered questions, finished tasks. The
+file is not a log: the history of tasks lives in cards, commits and discussions.
+
+The `SessionStart` hook of `.claude/settings.json` brings the file back after
+compaction and after `/clear`, so the session goes on without asking the owner again.
+The hook gives at most 10 000 characters and cuts the rest from the end of the file.
+A cut file ends with the mark `[handoff truncated: …]`: read the whole file and
+rewrite it by this section before other work.
 
 ## By hand path
 
