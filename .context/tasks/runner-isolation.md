@@ -54,6 +54,9 @@ devbox своего Docker нет. Devbox защищает машину, но л
    Runner идет с `RUNNER_ISOLATION=docker`. Нужен root на хосте один раз, установка
    перезапускает Docker. https://github.com/nestybox/sysbox
 
+Оценка 2026-12-28: проба `srt` ручная, ее итог идет в эту карточку. Код в
+`runner.py` пишется, только если `srt` не подошел.
+
 Встроенная песочница Claude Code (`/sandbox`) не подходит: она ограничивает только
 Bash, а документация говорит «Bash sandboxing isn't a security boundary».
 

@@ -1,6 +1,6 @@
 ---
 title: "/close: merge request из форка на GitLab"
-status: next
+status: rejected
 priority: 43
 created: 2026-11-28
 milestone: template-base
@@ -16,3 +16,7 @@ push options. Хостинг определяет `workflow.sh hosting`: по а
 ссылку. Проверить, открывает ли push в форк merge request в upstream с опцией
 `merge_request.target_project`. Если да, добавить этот способ в скилл `close` обоих
 слоев.
+
+## Reason
+
+2026-12-28, `/roadmap`, оценка усложнения: вклада в чужой проект на GitLab нет.

@@ -1,6 +1,6 @@
 ---
 title: "workflow.sh done скрывает раннюю задачу с тем же slug"
-status: next
+status: rejected
 priority: 20
 created: 2026-12-22
 milestone: factory-project
@@ -22,3 +22,8 @@ slug уже закрытой задачи, вывод показывает то�
 - `workflow.sh done` убирает только повтор закрытия, например повтор в соседних
   коммитах закрытия.
 - Правило в `.claude/rules/artifacts.md`: slug не используется повторно.
+
+## Reason
+
+2026-12-28, `/roadmap`, оценка усложнения: случая не было. Правило «slug не используется
+повторно» есть в `/roadmap`.
