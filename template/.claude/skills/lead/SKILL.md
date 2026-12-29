@@ -91,8 +91,7 @@ Tell the owner the chosen path in one sentence. The owner can change it.
    statement of the request. A batch gets one «yes» for all its tasks and one pull
    request at the end, see «Batch».
 7. **Run.** On the integration branch, from the repository root, in the background
-   (Bash with `run_in_background`). The card stays uncommitted there: it goes into
-   the task branch, never into the context branch.
+   (Bash with `run_in_background`):
 
    ```bash
    python3 .claude/scripts/runner.py <slug>
@@ -289,12 +288,9 @@ task with `git branch -d`, and its attempts `attempt/<slug>-<n>` by the command 
 step 5 of `/close`.
 
 Your own work by hand during the queue (documents, cards) that blocks no task goes
-into the context branch (`.claude/rules/branching.md`, «No direct commits in `pr`»):
-`/commit` puts it there by `workflow.sh context-commit`. Its pull request opens at the
-end of the day or of the batch, by `/close <context branch>` when the owner calls
-it, never in the middle of the queue: it moves the integration branch, and the task
-branches would need a rebase. With `MERGE_MODE=local` the work goes into one branch
-of its own, merged at the end of the batch.
+into one branch of its own and one pull request at the end of the day or of the
+batch, never a separate pull request in the middle of the queue: it moves the
+integration branch, and the task branches would need a rebase.
 
 ## Acceptance rules
 

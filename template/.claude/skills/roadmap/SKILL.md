@@ -30,18 +30,13 @@ the cards, drift from them and conflict between parallel branches.
 ### 1. Branch
 
 Grooming edits many cards at once. Edits go where task cards are committed outside
-a task:
+a task: the integration branch with `CODE_DIR=.`, `main` of the context repository
+in devmeta profiles.
 
-- `MERGE_MODE=pr` with `CODE_DIR=.` – the context branch
-  (`.claude/rules/branching.md`, «No direct commits in `pr`»). Edit the cards on any
-  branch: `/commit` puts them there by `workflow.sh context-commit`, also from a task
-  branch, which stays checked out. An edit of a card that has an open task branch
-  goes to that branch: `/commit` asks the owner.
-- `MERGE_MODE=local` with `CODE_DIR=.` – the integration branch. On a task branch
-  (`feature/*`, `hotfix/*`, a card's `branch:`) show the map (steps 2–3) only and say
-  that edits wait for the integration branch: a task branch touches only its own
-  card. Otherwise switch to the integration branch before step 6.
-- Devmeta profiles – `main` of the context repository.
+- On a task branch (`feature/*`, `hotfix/*`, a card's `branch:`) – show the map
+  (steps 2–3) only and say that edits wait for the integration branch: a task branch
+  touches only its own card.
+- Otherwise – switch to the place above before step 6.
 
 ### 2. Gather inputs
 

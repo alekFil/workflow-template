@@ -2,7 +2,7 @@
 name: close
 description: "Close the current task: delete its card with a Closes-Task commit, then merge the branch locally, or push it, open a pull request and finish after the merge, as the branch rules say. Only on the owner's explicit /close."
 disable-model-invocation: true
-argument-hint: "[<branch>] [--force]"
+argument-hint: "[--force]"
 ---
 
 # Close task
@@ -26,34 +26,19 @@ In `MERGE_MODE=pr` the command has two passes:
 
 ## Arguments
 
-- `<branch>` – close the named context branch instead of the current branch:
-  `/close feature/context-2026-12-28` from a task branch. The current branch and the
-  work tree do not change. Only a context branch can be named: a task branch is
-  closed from itself, because step 3 commits on the current branch. Without it
-  `/close` closes the current branch.
-- `--force` – accepted and changes nothing: `/close` has no confirmation step. The
-  stops below still apply (uncommitted changes, a rebase conflict, a rejected push).
-
-The **context branch** `feature/context-<date>` holds the changes without a task card
-in `MERGE_MODE=pr` (`.claude/rules/branching.md`, «No direct commits in `pr`»). It
-has no card; its pull request collects the changes of one or several days.
+`/close` has no confirmation step. `--force` is accepted and changes nothing: the
+stops below still apply (uncommitted changes, a rebase conflict, a rejected push).
 
 ## Algorithm
 
 ### 1. Check the branch
 
-The branch is `<branch>` from the arguments, otherwise the current branch of the code
-repository:
+In the code repository:
 
 ```bash
 git -C <CODE_DIR> branch --show-current
 ```
 
-A named branch must exist locally and be a context branch; otherwise report it and
-stop.
-
-- `feature/context-<date>`, optionally with a suffix `-<n>` – the context branch;
-  target: the integration branch. No card.
 - `feature/<slug>` – target: the integration branch
   (`.claude/rules/branching.md`).
 - `hotfix/<slug>` – dev model only; target: `main`.
@@ -61,20 +46,6 @@ stop.
 - Any other branch – report: "Cannot close – not on a task branch." Stop.
 
 The card is the current task card (`.claude/rules/artifacts.md`).
-
-For the context branch first run `merge-state` (below). On `MERGED` go to step 7
-(pass 2). Otherwise make sure the branch is still open:
-
-```bash
-.claude/scripts/workflow.sh context-branch
-```
-
-- The output is this branch – it is open, go on.
-- Another name – the branch is finished: its pushed version is merged, or it is
-  deleted on `origin`. Do not push it. Report its commits after the push
-  (`git -C <CODE_DIR> log --oneline origin/<target>..<branch>`) and that the next
-  `/commit` of a change without a task moves them into the new context branch. Stop.
-- An error – report its message and stop.
 
 In `MERGE_MODE=pr` choose the pass:
 
@@ -92,9 +63,6 @@ In `MERGE_MODE=pr` choose the pass:
 
 Run `git status` in both repositories. If there are uncommitted changes – suggest
 `/commit` first. Stop.
-
-A named branch that is not the current one has no work tree: skip this check. The
-uncommitted files of the current branch stay as they are.
 
 If the project has `run/checks/` and the branch changes runtime behaviour (source
 code, migrations, image versions) without touching `run/checks/`, tell the owner which
@@ -125,8 +93,7 @@ If the card has `milestone`, every commit with `Closes-Task:` in this skill adds
 the trailer `Milestone: <value>` after it in the same paragraph, so
 `workflow.sh done` shows the stage.
 
-If the card was never created or is already deleted, or the branch is the context
-branch – skip this step silently. Before
+If the card was never created or is already deleted – skip this step silently. Before
 deleting, move any
 open `## ADR candidates` into the report (step 6): the owner decides on them.
 
@@ -147,20 +114,6 @@ Conflict during rebase. Resolve manually, then:
   git -C <CODE_DIR> rebase --continue
 After that repeat /close.
 ```
-
-A named branch that is not the current one is rebased in a temporary work tree, so
-the current branch and its files stay:
-
-```bash
-git -C <CODE_DIR> worktree add -q <temporary directory> <branch>
-git -C <temporary directory> rebase <remote ref of the target>
-git -C <CODE_DIR> worktree remove <temporary directory>
-```
-
-On conflict run `git -C <temporary directory> rebase --abort`, remove the temporary
-work tree and report the conflict: the owner switches to the branch and repeats
-`/close` there. If `worktree add` refuses (the branch is checked out in another work
-tree), report it and stop.
 
 ### 5. Integrate
 
@@ -183,17 +136,12 @@ git -C <CODE_DIR> for-each-ref --format='%(refname)' refs/heads/attempt/ |
   while read -r name; do git -C <CODE_DIR> branch -D "$name"; done
 ```
 
-**`MERGE_MODE=pr`:** push only the task branch or the context branch, never `main`
-or `dev`, and open a pull request. People merge it on the hosting.
+**`MERGE_MODE=pr`:** push only the task branch, never `main` or `dev`, and open a
+pull request. People merge it on the hosting.
 
 `.claude/scripts/workflow.sh hosting` prints the hosting: `HOSTING` from
 `.claude/workflow.conf`, or the address of `origin` when the key is empty. The title is
 the card `title`; without a card – the subject of the oldest commit of the branch.
-The context branch has the title `Context <date>: <N> changes without a task`, the
-date from its name. Its description lists the subjects of its commits:
-`git -C <CODE_DIR> log --reverse --format='- %s' origin/<target>..<branch>`. A
-repeated pass 1 updates the open pull request: give it the new description if `gh`
-is at hand.
 
 `gitlab` – the push itself opens the merge request, no CLI is needed. Option values
 have no line breaks:
@@ -237,16 +185,7 @@ Task closed: <slug>
   Card: deleted, Closes-Task commit <hash>
   Attempts: <deleted attempt branches, "none", or "after the merge" in MERGE_MODE=pr>
   ADR candidates: <list or "none"> – record with /record if needed
-  Context branch: <name>, <N> commits without a pull request – /close <name>
 ```
-
-The context branch line – only in `MERGE_MODE=pr`, when a task branch is closed, the
-open context branch (`workflow.sh context-branch`) exists locally and has commits
-after its pushed version. `<N>` is
-`git -C <CODE_DIR> rev-list --count <name> --not origin/<target> origin/<name>`;
-without `origin/<name>` (never pushed) leave it out. The context branch
-itself reports `Context branch closed: <name>` instead of `Task closed`, without the
-card line.
 
 In `MERGE_MODE=pr` the link to the pull request (or to its creation) is mandatory.
 In the same response start the watcher – Bash with `run_in_background`:
@@ -260,9 +199,7 @@ It asks the remote every 15 seconds with plain git and exits with `MERGED` or
 session is open.
 
 - `MERGED` – run step 7 right away, without waiting for the owner.
-- `CLOSED` – report that the branch was deleted without a merge, and wait. For the
-  context branch run the check of step 1 first: a merged context branch with commits
-  after the push is `CLOSED` here, and the report says what step 1 says.
+- `CLOSED` – report that the branch was deleted without a merge, and wait.
 
 Contribution profile: do not start the watcher, an upstream review can take weeks. The
 owner repeats `/close` after the merge.
@@ -306,7 +243,7 @@ Merged: <branch> → <target>, local branch deleted.
 
 ## Constraints
 
-- Push only in `MERGE_MODE=pr`, only the task branch or the context branch
+- Push only in `MERGE_MODE=pr`, only the task branch
 - Never merge the pull request and never enable auto-merge: the owner does it
 - Never merge `dev` → `main`: that is a release decision of the owner
 - Never push the context repository: the owner does it
