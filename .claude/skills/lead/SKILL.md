@@ -311,6 +311,11 @@ integration branch, and the task branches would need a rebase.
 - No dates next to the day of the run: a fixed date in the past or a faked clock.
 - Wait for a state by polling with a time limit, never by a fixed pause.
 - Remove temporary files by an explicit path, never by a path built from variables.
+- A check of a web page proves the page itself, not a response of the server: a dev
+  server (Vite) answers 200 with `index.html` on any path, and a login screen may
+  have the same title as the page behind it. Check an element that only the target
+  page has. A cookie with `path=/api` is not in `context.cookies(BASE)` of
+  Playwright: ask for the cookies of the URL under that path.
 - A command that exits non-zero by design (usage, a refusal, an expected error): the
   check keeps its output and checks the output, never the exit code of a pipeline.
   With `set -o pipefail`, `cmd 2>&1 | grep -q text` fails on the code of `cmd` even
