@@ -22,12 +22,9 @@ Settings – `.claude/workflow.conf`; classes of shared text –
 ## Algorithm
 
 1. **Branch.** If a task branch is open in the code repository – stop: finish it
-   with `/close` first, then run `/summary` again. With `CODE_DIR=.` and
-   `MERGE_MODE=pr` the edits go to the context branch: `/commit` puts them there by
-   `workflow.sh context-commit` (`.claude/rules/branching.md`). With `CODE_DIR=.` and
-   `MERGE_MODE=local` create `feature/summary-<YYYY-MM-DD>` from the integration
-   branch. In devmeta profiles documentation lives in the context repository and
-   needs no branch.
+   with `/close` first, then run `/summary` again. With `CODE_DIR=.` create
+   `feature/summary-<YYYY-MM-DD>` from the integration branch; in devmeta profiles
+   documentation lives in the context repository and needs no branch.
 2. **Report.** Run `.claude/skills/report/SKILL.md`: new `status.md` (not
    committed).
 3. **Sync.** Run steps 1–4 of `.claude/skills/sync/SKILL.md`. Instead of step 5
@@ -39,16 +36,15 @@ Settings – `.claude/workflow.conf`; classes of shared text –
    - questions for the architect.
 4. **Check.** Markdown and text rules (`.claude/rules/`) on every touched file. Fix
    and repeat until clean.
-5. **Nothing changed.** If the working tree is clean after steps 2–4, report that the
-   documentation matches the code. With `MERGE_MODE=local` delete the summary branch
-   and return to the integration branch. Stop.
+5. **Nothing changed.** If the working tree is clean after steps 2–4, delete the
+   branch, return to the integration branch and report that the documentation
+   matches the code. Stop.
 6. **Commit.** Follow `.claude/skills/commit/SKILL.md` without the confirmation
    steps. Type `docs:`, a short `Why:` when the reason is not obvious.
-7. **Close.** With `CODE_DIR=.` – close the branch of step 1 by
-   `.claude/skills/close/SKILL.md` (there is no task card): with `MERGE_MODE=pr` the
-   context branch, pass 1 with the watcher, then pass 2 on `MERGED`; with
-   `MERGE_MODE=local` the summary branch, steps 4–5. No push beyond what
-   `MERGE_MODE=pr` allows.
+7. **Close.** With `CODE_DIR=.` – merge the summary branch as
+   `.claude/skills/close/SKILL.md` steps 4–5 describe (there is no task card). No
+   push beyond what `MERGE_MODE=pr` allows. In that mode start the watcher (step 6)
+   and finish pass 2 (step 7) on `MERGED`.
 8. **Report** (format below).
 
 ## Decision rule
