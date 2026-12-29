@@ -4,8 +4,7 @@ status: next
 priority: 30
 created: 2026-12-16
 milestone: factory-global
-waits: решение владельца сделать глобального лидера постоянным
-blocks: ничего
+depends: ecosystem-start
 ---
 
 # Почта фабрики: команда mail и доставка через директорию
