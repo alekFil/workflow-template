@@ -82,8 +82,12 @@ What and why, in a few sentences.
   `git log --grep "Task: <slug>"` shows the whole task. Exception: in devmeta
   profiles code commits carry no workflow trailers – the context repository commit
   of `/close` lists the code commits instead.
-- A rejected card stays, with `status: rejected` and a `## Reason` section, so the
-  idea is not proposed again. An architectural rejection is an ADR instead.
+- A rejected card stays, with `status: rejected` and a `## Reason` section: the date
+  and the reason in one or two sentences. The idea is not proposed again. An
+  architectural rejection is an ADR instead.
+- Sections defined elsewhere: `## Simplicity` (`.claude/rules/simplicity.md`),
+  `## ADR candidates` when a decision may deserve an ADR
+  (`.claude/rules/adr-discipline.md`).
 - Open tasks: `.claude/scripts/workflow.sh tasks`.
 
 **Current task** – the card whose `branch:` field equals the current branch of the

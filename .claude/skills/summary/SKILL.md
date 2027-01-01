@@ -33,6 +33,8 @@ Settings – `.claude/workflow.conf`; classes of shared text –
    generated ADR index. Exceptions – list them in the report, do not apply:
    - `PRODUCT_FILE` and `CLAUDE.md` – curated by the owner;
    - ADR candidates – only the owner records ADRs (`/record`);
+   - a card that looks done – do not delete it: a task closes by `/close` or by
+     `/roadmap` «Done»;
    - questions for the architect.
 4. **Check.** Markdown and text rules (`.claude/rules/`) on every touched file. Fix
    and repeat until clean.

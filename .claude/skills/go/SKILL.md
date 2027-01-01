@@ -25,7 +25,8 @@ Settings – `.claude/workflow.conf`; cards – `.claude/rules/artifacts.md`; br
 - `<slug>` or a phrase – the task to run; none – the current task card.
 - `next N` – a chain of the first N open cards, see «Chain» below.
 - `--runner` – the runner (`.claude/scripts/runner.py`) runs this `/go` in a sandbox
-  and delivers the branch itself: it pushes it and opens the pull request. Changes
+  and delivers the branch itself: with `MERGE_MODE=pr` it pushes it and opens the
+  pull request; with `local` it brings the branch back and pushes nothing. Changes
   step 8 and the report; everything else stays the same.
 
 ## Chain – `next N`

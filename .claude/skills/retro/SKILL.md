@@ -33,8 +33,8 @@ card.
 
 - all commits;
 - commits without code: every changed file is a workflow file – `.context/`,
-  `<DECISIONS_DIR>`, `<PRODUCT_FILE>`, `CLAUDE.md`, `WORKFLOW.md`. Give the share in
-  percent.
+  `<DECISIONS_DIR>`, `<PRODUCT_FILE>`, `CLAUDE.md`, `CONTRIBUTION.md`,
+  `template/WORKFLOW.md`. Give the share in percent.
 
 **Cards.**
 

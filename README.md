@@ -62,14 +62,20 @@ your-project/
 ├── WORKFLOW.md            ← command reference for the owner
 ├── docs/
 │   ├── product.md         ← purpose, users, non-goals, product boundary
+│   │                        (path – PRODUCT_FILE)
 │   └── decisions/         ← ADRs, one file each + generated README.md index
+│                            (path – DECISIONS_DIR)
 ├── .claude/
 │   ├── workflow.conf      ← profile, branch model, merge mode, paths
+│   ├── settings.json      ← handoff hook, compaction threshold (by the installer)
 │   ├── rules/             ← workflow, text and project rules (loaded automatically)
 │   ├── skills/<name>/     ← one SKILL.md per command
+│   ├── runner/            ← Dockerfile of the runner sandbox
 │   └── scripts/
 │       ├── workflow.sh    ← task list, roadmap, done list, ADR index, devmeta bootstrap
-│       └── runner.py      ← runs one task card with /go in a sandbox
+│       ├── runner.py      ← runs one task card with /go in a sandbox
+│       └── session-handoff.py
+│                          ← hook: handoff file after compaction or /clear
 └── .context/
     ├── blueprint.md       ← how the system is built
     ├── tasks/             ← task cards; the plan of a task lives in its card
