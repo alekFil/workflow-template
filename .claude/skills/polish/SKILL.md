@@ -8,17 +8,6 @@ argument-hint: "[path | --staged | --all]"
 
 $ARGUMENTS
 
-## What it does
-
-Wraps the built-in `simplify` skill and applies project-specific rules from
-`.claude/rules/*.md`. Presents findings, then applies fixes only
-after per-item confirmation (from `/go` – without it, step 4).
-
-Not a replacement for `simplify` – a coordinator that adds project rules on top.
-Not the same as `security-review` – that skill is separate and not invoked here.
-
----
-
 ## Algorithm
 
 ### 1. Determine scope from `$ARGUMENTS`
@@ -76,9 +65,8 @@ for code or text in the scope: for example `text-conventions.md`,
 `artifacts.md`, `skill-boundaries.md`, `adr-discipline.md`, `reporting.md`) describe
 the process, not a diff – skip them.
 
-Each rule file is prose: H1 title = rule name, body = free-form description of
-what to check. The only frontmatter is an optional `paths` list: when present, the
-rule applies only to matching files.
+A rule with a `paths` frontmatter list applies only to matching files. The format –
+`.claude/skills/polish/rules-format.md`.
 
 For each rule:
 
@@ -130,26 +118,9 @@ Polish done.
 Review the diff, then /commit when ready.
 ```
 
-Do not commit automatically. Do not chain into `/commit`.
-
----
-
-## Rules directory
-
-Location: `.claude/rules/*.md`. Claude Code loads these files into context
-automatically (a rule with `paths` – when a matching file is opened), so the same
-rules guide writing and `/polish` checks the result.
-
-To add a rule: create `<name>.md` in the directory. To remove it: delete the file.
-The format – `.claude/skills/polish/rules-format.md`.
-
----
-
 ## Constraints
 
-- Do not commit – surface findings, apply on confirmation, then stop
-- Do not chain to `/commit`, `/close`, or any other command
+- Do not commit and do not chain into `/commit`, `/close` or any other command
 - Do not touch files outside the scope
 - Do not invoke `security-review` – separate concern, separate command
 - Do not reimplement `simplify` logic – always delegate to the built-in
-- In `--all` mode, do not call `simplify` – even if available, only project rules run
