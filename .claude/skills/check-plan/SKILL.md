@@ -12,12 +12,8 @@ Check the `## Plan` of a task card with an unanchored second reader. Settings â€
 
 $ARGUMENTS
 
-## Why a fresh agent
-
-The session that wrote the plan reads it as it meant it. A fresh agent knows only
-the card and the sources, so it sees what the plan actually says. Claude Code has
-no built-in plan review: plan mode and the `Plan` agent write plans, `/code-review`
-reviews code and runs as a fork that sees the whole conversation.
+A fresh agent knows only the card and the sources, so it reads what the plan says,
+not what its author meant.
 
 ## Algorithm
 

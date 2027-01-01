@@ -37,10 +37,6 @@ the current card. If that section is empty – the implementation matches the pl
 Run `git status` in each repository. If both are clean – report: "Nothing to
 commit, working directory is clean."
 
-A card deleted outside `/close` (`/roadmap`: "Done") is a closed task: its commit
-carries the trailer `Closes-Task: <slug>`, and `Milestone: <value>` if the card had
-one.
-
 ### 3. Show the list of changes and ask for confirmation
 
 In `MERGE_MODE=pr`, if the code repository is on `main` or `dev`, nothing is committed
@@ -107,6 +103,10 @@ Task: add-trainer
 
 In devmeta profiles code commits carry no workflow trailers: the public history
 stays clean.
+
+A card deleted outside `/close` (`/roadmap`: "Done") is a closed task: its commit
+carries the trailer `Closes-Task: <slug>`, and `Milestone: <value>` if the card had
+one.
 
 **`Why:` section** – for fixes and non-obvious changes: the constraint, incident or
 trade-off behind the choice. This is where operational context lives; most tactical

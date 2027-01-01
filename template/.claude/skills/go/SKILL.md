@@ -68,7 +68,7 @@ report which cards went without a discussion.
    once. Commit the plan with the fixes: `docs: plan <slug>`.
 4. **Implement.** Follow `.claude/skills/dev/SKILL.md` with two exceptions: the
    decision rule below replaces "stop and ask", and after implementation go on to
-   step 5 instead of reporting. Write tests for new code.
+   step 5 instead of reporting.
 
    While you work, after an edit run only the tests of the touched files, by the
    command `CLAUDE.md` of the project names for it. If it names none, run the test
@@ -88,15 +88,12 @@ report which cards went without a discussion.
    card's diff go into the report, not into the code.
 7. **Commit.** Follow `.claude/skills/commit/SKILL.md` without the confirmation
    steps: split by type, trailers and `Why:` as usual.
-8. **Close.** Run `.claude/skills/close/SKILL.md`. In `MERGE_MODE=pr` the run ends
-   with an open pull request and a running watcher; on `MERGED` finish pass 2 right
-   away.
+8. **Close.** Run `.claude/skills/close/SKILL.md`, its watcher and pass 2 included.
 
    With `--runner`: run steps 1–5 of `/close` and stop there. In `MERGE_MODE=pr`
    step 5 ends with the push to `origin` of the sandbox, as step 5 prescribes: the
    runner takes the branch from there. Do not run `gh pr create`, do not give a link
-   to create the pull request, do not start `watch-merge`, never run pass 2. Move
-   the ADR candidates of the card into the report.
+   to create the pull request, do not start `watch-merge`, never run pass 2.
 9. **Report** (format below).
 
 ## Decision rule – forks the discussion did not cover

@@ -26,8 +26,7 @@ In `MERGE_MODE=pr` the command has two passes:
 
 ## Arguments
 
-`/close` has no confirmation step. `--force` is accepted and changes nothing: the
-stops below still apply (uncommitted changes, a rebase conflict, a rejected push).
+No confirmation step; `--force` changes nothing.
 
 ## Algorithm
 
@@ -102,8 +101,8 @@ the trailer `Milestone: <value>` after it in the same paragraph, so
 `workflow.sh done` shows the stage.
 
 If the card was never created or is already deleted – skip this step silently. Before
-deleting, move any
-open `## ADR candidates` into the report (step 6): the owner decides on them.
+deleting, move any open `## ADR candidates` into the report (step 6; inside `/go` –
+the report of `/go`): the owner decides on them.
 
 ### 4. Update the branch
 

@@ -1,7 +1,7 @@
 # Rule format for `.claude/rules/`
 
-Rules in `.claude/rules/*.md` serve twice: Claude Code loads them into context while
-writing, and `/polish` checks a diff against them.
+Claude Code loads `.claude/rules/*.md` into context while writing; `/polish` checks a
+diff against them.
 
 ## Adding a rule
 
@@ -48,13 +48,5 @@ Bad rule prose:
 - Overspecified with regex/AST syntax – the prose format is not a linter DSL
 - Duplicates what `simplify` already covers – check `/polish` output first
 
----
-
-## When a rule graduates to code
-
-Some checks are better as linters or type systems (formatting, import order,
-type errors). Rules here are for things that require judgment: architectural
-boundaries, domain conventions, project-specific anti-patterns.
-
-If a rule can be enforced mechanically – write it as a linter config instead
-and delete the rule file.
+A check a linter or a type system can enforce (formatting, import order, type errors)
+goes into its config instead of a rule file.
