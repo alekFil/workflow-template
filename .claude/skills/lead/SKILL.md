@@ -48,6 +48,8 @@ Tell the owner the chosen path in one sentence. The owner can change it.
      the request names none, propose a number in step 1 and write the answer into
      the card. Never set a threshold yourself.
    - The card holds the estimate of the task, see «Size of the task».
+   - The card holds `## Simplicity` by `.claude/rules/simplicity.md`. A stop signal
+     of the rule goes to the owner before step 3.
    - A task that reads or writes data as a list (files, rows, users) names the
      working volume from `<PRODUCT_FILE>`. The acceptance measures the time on this
      volume with a margin of 2 times, on synthetic data that a script of the project
@@ -64,7 +66,8 @@ Tell the owner the chosen path in one sentence. The owner can change it.
 4. **Second opinion.** Start one fresh agent with the `Agent` tool:
    `subagent_type: general-purpose`, never `fork`. It edits nothing in the repository
    and may build variants in a temporary copy outside it. Two steps:
-   - it gets the card only and lists its own checks;
+   - it gets the card only and lists its own checks, and names what in the card is
+     too much or a workaround by `.claude/rules/simplicity.md`;
    - then it reads the script and names gaps: a missing check, a wrong check, a bad
      solution the script accepts.
 5. **Fix.** Verify each finding: confirmed or rejected, one sentence why. Fix the
@@ -366,15 +369,17 @@ rewrite it by this section before other work.
 
 ## By hand path
 
-1. Write or complete the card as in step 2 of the runner path.
+1. Write or complete the card as in step 2 of the runner path. One fresh agent
+   (`Agent`, `general-purpose`) reads the card and `.claude/rules/simplicity.md` and
+   names what is too much or a workaround. Verify each finding as in step 5.
 2. Create `feature/<slug>` from the integration branch and make the change.
 3. Run the project checks for the touched parts.
 4. Show the owner the diff in plain words, the key text quoted. End with the question.
 5. After an explicit «yes»: commit by `.claude/skills/commit/SKILL.md` and close by
    `.claude/skills/close/SKILL.md`. The «yes» covers this task only.
 
-A by hand task gets no acceptance script and no second opinion: the owner reads the
-result.
+A by hand task gets no acceptance script, and its only second opinion is the
+simplicity check of step 1: the owner reads the result.
 
 ## Incident on production
 

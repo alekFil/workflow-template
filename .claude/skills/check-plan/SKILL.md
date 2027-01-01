@@ -56,6 +56,8 @@ The reviewer checks, and quotes file and line for each finding:
 5. A rule of `CLAUDE.md` or `.claude/rules/` the plan breaks: required tests,
    access checks, error paths, repeated or interrupted actions.
 6. The plan touches more than three components – a split candidate.
+7. Too much or a workaround by `.claude/rules/simplicity.md`: a step without a case,
+   a fix away from the cause. The finding names the minimal change of the cause.
 
 The reviewer returns a list: number, check item, quote, what is wrong, a proposed
 fix. An empty list is a valid answer.

@@ -22,6 +22,8 @@ $ARGUMENTS
    description: what and why. No plan – the plan comes from `/architect`. Add the
    roadmap fields (`milestone`, `depends`, `waits`, `blocks`) only when the owner
    named them or they follow from the request; otherwise `/roadmap` sets them.
+   Add the `## Simplicity` section (`.claude/rules/simplicity.md`). A stop signal of
+   the rule – tell the owner before writing the card.
 5. Report the path. Do not commit (`.claude/rules/skill-boundaries.md`).
 
 ## Reject a card
