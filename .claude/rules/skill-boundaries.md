@@ -7,7 +7,7 @@ Commit actions that are part of a skill's own algorithm (for example the `/close
 step that cleans task-local artifacts) are internal mechanics, not cross-skill bleed.
 
 Skills that change git state or decisions (`/commit`, `/close`, `/dev`, `/go`,
-`/summary`, `/record`, `/roadmap`) and the mode skills (`/architect`, `/next`,
+`/summary`, `/record`, `/roadmap`) and the mode skills (`/architect`,
 `/organize`) have `disable-model-invocation: true`: only the owner starts them.
 
 ## An offer to commit

@@ -136,7 +136,7 @@
 ### 3.1 Задача
 
 ```text
-/next или /task → /architect (план в карточке на feature/<slug>) → /check-plan → /commit
+/task → /architect (план в карточке на feature/<slug>) → /check-plan → /commit
 → /dev → /commit → /close (Closes-Task, merge или pull request)
 короткий путь: /go
 без участия владельца: /lead → карточка, *.accept.sh, второе мнение → «да» владельца

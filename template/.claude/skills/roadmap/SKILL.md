@@ -158,4 +158,4 @@ Queue updated → .context/tasks/. Commit? (/commit)
 ```
 
 If cards were deleted as done, add the trailers the commit must carry. Do not
-commit, do not start `/next` – text suggestion only.
+commit, do not start another skill – text suggestion only.
