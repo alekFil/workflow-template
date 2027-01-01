@@ -59,15 +59,10 @@ without you", so the owner can review it in the history.
 
 ## Hard stops – `/summary` does not lift these
 
-Stop, describe the problem and options, wait for the owner:
-
-- owner-only steps: `git push` beyond `MERGE_MODE=pr`, merge `dev` → `main`, release
-  tags, external consoles and accounts;
-- deploy and anything that reads or writes production or real user data;
-- a divergence that means changing code or the product scope, not documentation:
-  record it in the report, do not "fix" the docs to match a bug;
-- a rebase conflict;
-- an action that is destructive or hard to reverse outside the summary branch.
+Stop, describe the problem and options, wait for the owner, on the hard stops of
+`/go` (`.claude/skills/go/SKILL.md`; the summary branch stands for the task branch)
+and on a divergence that means changing code or the product scope, not
+documentation: record it in the report, do not "fix" the docs to match a bug.
 
 ## Report
 

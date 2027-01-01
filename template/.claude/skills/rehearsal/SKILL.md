@@ -19,23 +19,14 @@ production now, which test cases exist and on which path they are valid – live
 
 ## What a rehearsal is
 
-The rollout of the release, executed on the dev stand exactly along the production path:
-the stand is first put into the **current production state**, then the runbook of the
-release is executed with its own files, and the production traffic that the release must
-not change is compared before and after.
+The rollout of the release on the dev stand along the production path: the stand is
+first put into the **current production state**, then the runbook of the release runs
+with its own files, and the production traffic the release must not change is
+compared before and after. A fresh stand proves nothing about the rollout.
 
-It is not a feature test. "The new code works on a fresh stand" proves nothing about the
-rollout: production has data, configuration and images the fresh stand lacks.
-
-The previous rehearsal is the template. Only the rollout scenario is rewritten for a
-release. Two parts are kept and grow:
-
-- `run/stand/` – stand functions and the production state (`run/stand/prod.sh`);
-- `run/checks/` – checks of behaviour, one file per behaviour, written once and run by
-  **every** later rehearsal.
-
-A check written inside the scenario is lost with the next rewrite. New behaviour is
-therefore always a file in `run/checks/`, never a step of the scenario.
+The previous rehearsal is the template: only the scenario is rewritten, `run/stand/`
+and `run/checks/` are kept and grow (`/run-script`, step 2). New behaviour is always a
+file in `run/checks/`, never a step of the scenario.
 
 ---
 
@@ -55,17 +46,18 @@ down:
 - schedules that are on or off in production;
 - known limitations recorded in ADRs – behaviour that production has and accepts.
 
-If something is not known – ask the owner before writing the script. A rehearsal on a
-guessed state is a feature test.
+If something is not known – ask the owner before writing the script
+(`/run-script`, «First run in a project»: a guessed state).
 
 ### 2. Decide what must stay the same and what must change
 
 Two lists, each item with an expected value:
 
 - **Unchanged** – the paths the release does not touch. They are compared base vs
-  release on the same requests. Use only test cases valid on the current production
-  path: cases written for an older path (before a switch) produce errors that are
-  production's known limitations, not regressions.
+  release on the same requests, never against expectations written by hand. Use only
+  test cases valid on the current production path: cases written for an older path
+  (before a switch) produce errors that are production's known limitations, not
+  regressions.
 - **Changed** – the new behaviour. Each item is a file in `run/checks/` with the header
   `Since: next`, added in the branch of the feature. Each item is checked directly, with
   the condition that triggers it. Time-based behaviour (delays, TTLs, "after one hour")
@@ -83,38 +75,36 @@ it finds before the stand run.
 
 Then go through the existing checks. If the release changes a behaviour on purpose,
 update its check in the same branch and name the ADR in the commit. If it does not – the
-check stays as it is, and its failure is a regression.
+check stays as it is, and its failure is a regression. Never delete or weaken a check
+to make a run pass.
 
 ### 3. Script structure
 
-Numbered steps, in this order. Each step names the runbook step it executes.
+The 10 steps and their order – the header of
+`.claude/skills/run-script/skeleton/run/run_linux.sh`. Each step names the runbook step
+it executes. Beyond the header:
 
-1. **Preflight** (`/run-script`, step 3), plus: outward-facing settings empty, time
-   window of the test cases.
-2. **Images.** Build the branch image and tag it `branch-<sha>`; pull the production
-   images; pull new images of other repositories and print their digests.
-3. **Reset to production state.** Drop and recreate the schema, migrate to the
-   production revision, apply the production configuration files; verify by checksum or
-   by reading back the active configuration. Start only the containers the script needs;
-   shared infrastructure that the script did not start is not touched.
-4. **Base on production images.** Override the images of changed services with the
-   production versions (compose override file in a temp directory). Load test data. Run
-   the unchanged-path cases, record the time window of the base.
-5. **Rollout by the runbook.** Execute the runbook's own files (for example SQL in
-   `deploy/config/<ver>/`) and image switch – not paraphrased commands. Repeat each
-   idempotent file once and check that the repeat wrote nothing.
-6. **Regression.** Run the same cases; compare answers and outcomes with the base window
-   per key of the domain (for example per client and per model). Any difference stops
-   the run with the diff printed.
-7. **Behaviour checks.** One call, `checks_run`: all files of `run/checks/`, the new
-   ones and those of past releases. A failed check does not stop the others, the runbook
-   checks or the rollback; `checks_verdict` at the end of the scenario fails the run.
-8. **Runbook checks.** Run the runbook's check files as written – the rehearsal proves
-   they execute and return what the runbook promises.
-9. **Rollback.** Execute the runbook's rollback (images back, rollback files) and prove
-   that the old version works on the new schema and configuration, and that the new
-   behaviour is gone.
-10. **Cleanup** of test data; the trap stops what the script started.
+- **Preflight** – `/run-script`, step 3.
+- **Images** – also pull new images of other repositories and print their digests.
+- **Reset** – always, never a stand left from a previous run. Verify the production
+  configuration by checksum or by reading it back. Start only the containers the
+  script needs.
+- **Base** – production versions of the changed services by a compose override file
+  in a temp directory; load test data; record the time window of the base.
+- **Rollout** – the runbook's own files (for example SQL in `deploy/config/<ver>/`)
+  and the image switch, never paraphrased commands. Repeat each idempotent file once
+  and check that the repeat wrote nothing.
+- **Regression** – compare by «5. Comparison rules» below; any difference stops the
+  run with the diff.
+- **Behaviour checks** – one call, `checks_run`; `checks_verdict` at the end of the
+  scenario fails the run.
+- **Schema check** – also run the runbook's check files as written: they execute and
+  return what the runbook promises.
+- **Rollback** – never skipped: a rollout without a proven rollback is not rehearsed.
+
+Do not rely on `set -e` inside `$(…)`: bash turns it off there, and a failed command
+in a substitution does not stop the check. A call whose output is captured ends with
+`|| stop "…"` (or `|| exit 1` inside a helper).
 
 ### 4. After the rollout to production
 
@@ -145,18 +135,3 @@ Before calling a failure a regression:
 
 If the base itself fails – the stand is not in production state or the case is invalid
 for it. Fix the script, not the code.
-
----
-
-## Constraints
-
-- Do not rehearse on a stand left from a previous run: always reset to production state.
-- Do not compare against expectations written by hand when a base run is possible.
-- Do not paraphrase runbook files in the script – execute them.
-- Do not wait in real time for time-based behaviour – move data in time.
-- Do not put a behaviour check into the scenario; do not delete or weaken a file of
-  `run/checks/` to make a run pass. It changes only when an ADR cancels the behaviour.
-- Do not rely on `set -e` inside `$(…)`: bash turns it off there, and a failed command
-  in a substitution does not stop the check. A call whose output is captured ends with
-  `|| stop "…"` (or `|| exit 1` inside a helper).
-- Do not skip the rollback step: a rollout without a proven rollback is not rehearsed.

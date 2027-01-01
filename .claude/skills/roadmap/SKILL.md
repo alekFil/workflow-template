@@ -12,18 +12,11 @@ Settings – `.claude/workflow.conf`. Card format and optional fields –
 
 $ARGUMENTS
 
-Shows the whole path ahead – every open card, its state and the order in which the
-cards can really be done – and grooms the queue together with the owner: close what
-is obsolete, merge what overlaps, split what is too big, reorder, compress cards
-that have grown into documents, place cards into milestones.
-
-`/next` looks at one card and goes into architecture. `/retro` looks back.
-`/roadmap` looks forward at the whole queue and edits only task cards (plus,
-sometimes, one discussion file).
-
-The roadmap is generated from the cards (`workflow.sh roadmap`), the way the ADR
-index is generated from ADRs. There is no `roadmap.md`: a separate list would repeat
-the cards, drift from them and conflict between parallel branches.
+Shows every open card, its state and the real order of the cards, and grooms the
+queue with the owner: close, merge, split, reorder, compress, place into milestones.
+Edits only task cards, the discussion of step 7 and `## Milestones` of `PRODUCT_FILE`
+(step 6). No plan, no ADR, no code; `status.md`
+is left to `/report`. The roadmap itself is generated: `workflow.sh roadmap`.
 
 ## Algorithm
 
@@ -84,7 +77,6 @@ milestone in the order of `workflow.sh roadmap`, cards without a milestone last:
 - what stands out: obsolete, overlapping, too big, overgrown
 ```
 
-- "Task" – the card slug.
 - "Gist" – one phrase in your own words, not the whole title.
 - "Where the work is" – here (Claude), the owner, an external party (who), another
   session or repository.
@@ -129,8 +121,9 @@ New proposals born in the conversation are fine; record them the same way.
 
 Only confirmed changes, only in the place of step 1:
 
-- Slugs never change: a slug is the branch name and the value of `Task:` and
-  `Closes-Task:` trailers. A split creates new cards with new slugs (`/task` format).
+- Slugs never change and are never reused: a slug is the branch name and the value
+  of `Task:` and `Closes-Task:` trailers. A split creates new cards with new slugs
+  (`/task` format).
 - **Close** – reject the card as `.claude/rules/artifacts.md` («Task cards»)
   defines it: `status: rejected` and a `## Reason` section.
 - **Merge** – one card keeps its slug and takes the content of the other; the other
@@ -166,12 +159,3 @@ Queue updated → .context/tasks/. Commit? (/commit)
 
 If cards were deleted as done, add the trailers the commit must carry. Do not
 commit, do not start `/next` – text suggestion only.
-
-## Constraints
-
-- No plan, no ADR, no code – grooming changes the queue, not the decisions
-- Edits only in task cards, the discussion of step 7 and, after the owner's «yes»
-  to the shown text, `## Milestones` of `PRODUCT_FILE`; `status.md` is left to
-  `/report`
-- Each change – confirmed individually
-- Slugs are never renamed or reused

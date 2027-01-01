@@ -28,20 +28,12 @@ step 1. The copies belong to the project: the template update does not change th
   places; replace `10_example.sh` with the first real check.
 - `skeleton/tests/test_run_scripts.py` → the test directory of the project, if the
   project runs pytest; fix the depth in `parents[…]`.
-- `.gitattributes`: `run/*.sh text eol=lf` and `run/**/*.sh text eol=lf`.
+- `.gitattributes`: `run/*.sh text eol=lf` and `run/**/*.sh text eol=lf` – a CRLF
+  script fails in Git Bash with `$'\r': command not found`.
 - `.gitignore`: `run/*.log` and `run/logs/` (the template block already has them).
 - Check: `bash -n` on every `run/**/*.sh`.
 
 The first `/run-script` is a simple step: bring the stand up and pass preflight.
-
----
-
-## Why scripts and not chat commands
-
-Commands pasted from chat drift: the owner copies half a block, runs it from the wrong
-directory, on the wrong branch, or with a stale `.env`. A script in git is versioned
-with the code it checks, reviewed with the MR, and runs the same way every time. The
-owner runs the file as is.
 
 ---
 
@@ -57,9 +49,6 @@ owner runs the file as is.
 - One file per OS. A repository keeps only the files for machines it actually uses. When
   a step has no work for one OS, that script prints "nothing to run for this step" and
   exits 0 – it does not stay with the previous step's commands.
-- `run/*.log` and `run/logs/` are in `.gitignore`.
-- `run/*.sh` is checked out with LF on every OS: `.gitattributes` has `run/*.sh text
-  eol=lf`. A CRLF script fails in Git Bash with `$'\r': command not found`.
 - Helper files the step needs (SQL, Python) live next to the code they check
   (`run/sql/`, `deploy/…`), not inline in the script, when they exceed a few lines or
   are reused by a runbook.
@@ -77,7 +66,8 @@ step without an expected value is not a check – it is a log dump.
 ### 2. Rewrite the script
 
 The scenario `run/run_<os>.sh` is rewritten for each step. Do not append to the previous
-step: stale steps run again and hide what the current one tests.
+step: stale steps run again and hide what the current one tests. For `run/run_win.sh`
+read step 6 first.
 
 Two things are **not** rewritten and not copied into the scenario:
 
@@ -88,31 +78,10 @@ Two things are **not** rewritten and not copied into the scenario:
 
 Older scenarios stay in git history (`git log -- run/run_linux.sh`).
 
-Header comment, in this order:
-
-1. What the file is and that the owner runs it as is.
-2. How to start: `git fetch && git switch <branch> && git pull`, then `bash
-   run/run_<os>.sh` from any directory. `git pull` is not inside the script.
-3. Current step: date, what it proves, why (ADR, task).
-4. Numbered steps with their expected results.
-5. What the script changes on the machine and what it leaves (data, schema, containers)
-   – and what it restores on exit.
-6. Where the output goes and what to do after: "bring the output to the chat or say the
-   log is ready".
-
-Body skeleton:
-
-```bash
-set -euo pipefail
-cd "$(dirname "$0")/.."
-mkdir -p run/logs
-RUN_LOG="run/logs/run_linux-$(date -u +%Y%m%dT%H%M%SZ)-$(git rev-parse --short HEAD).log"
-exec > >(tee run/run_linux.log "$RUN_LOG") 2>&1
-
-step() { echo; echo "=== $* ($(date '+%H:%M:%S'))"; }
-stop() { echo "$*" >&2; echo "Run not finished. Output – ${RUN_LOG}." >&2; exit 1; }
-ok()   { echo "  ok: $*"; }
-```
+Header comment and the start of the body (log files, `source` of the helpers) – as in
+`.claude/skills/run-script/skeleton/run/run_linux.sh`: the current step with its
+reason (ADR, task), numbered steps with expected results, what the script changes and
+restores, where the output goes. `step`, `stop`, `ok` come from `run/stand/base.sh`.
 
 ### 3. Preflight – fail before touching anything
 
@@ -150,41 +119,17 @@ The first step only reads. It stops with a message that says what to do:
 
 ### 5. Cleanup and failure diagnostics
 
-```bash
-shutdown() {
-    local rc=$?
-    if [[ -n "$STARTED" && "$rc" != 0 ]]; then
-        # logs before the containers disappear
-        docker compose … logs --no-color --tail 120 <services> || true
-    fi
-    [[ -n "$STARTED" ]] && <stop what the script started>
-    exit "$rc"
-}
-trap shutdown EXIT
-```
+The trap `shutdown` of `run/stand/base.sh` does this; a missing part goes there.
 
 - What the script started, it stops – also on failure. What it found running and did not
   start (shared infrastructure), it leaves alone.
 - On failure, dump the logs of the services under test **before** stopping them: without
   them the next run is a blind retry.
 
-### 6. Windows specifics (`run/run_win.sh`, Git Bash)
+### 6. Windows (`run/run_win.sh`, Git Bash)
 
-- Bash from Git for Windows, started as `bash run/run_win.sh`. Not PowerShell, not WSL.
-- Paths: use relative paths from the repo root; for Windows-native tools convert with
-  `cygpath -w`. Do not hard-code `C:\…`.
-- `python` (not `python3`); `py -3` if only the launcher exists. Check in preflight.
-- Interactive TTY tools (`docker exec -it`, `psql` prompts) need `winpty`; prefer
-  non-interactive forms (`-T`, `-c`, `-f`).
-- Console encoding: set `PYTHONIOENCODING=utf-8` and `PYTHONUTF8=1` before Python;
-  Cyrillic output otherwise breaks the log.
-- Proxy and certificates: corporate proxy variables are inherited; a step that must
-  bypass them sets `NO_PROXY` explicitly. Certificates – path from `.env`.
-- Claude Code cannot read files on the Windows machine. The owner brings the result one
-  of two ways: pastes the output (or its tail from the first `stop`) into the chat, or
-  copies `run/run_win.log` into the project directory Claude Code can read. The script
-  prints both options at the end. The log must therefore not contain secrets or personal
-  data.
+For a Windows target read `.claude/skills/run-script/skeleton/windows.md` before
+writing the script.
 
 ### 7. Hand over
 

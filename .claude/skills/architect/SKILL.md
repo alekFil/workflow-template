@@ -52,9 +52,8 @@ Add to the card, set `status: in-progress`:
 ### Context
 {what this component is, why it's needed}
 Depends on: {list of already-implemented components or "–"}
-Data volume: {a path that reads the whole list: the working volume from
-PRODUCT_FILE and the complexity of the path, for example "50 000 files, one query
-per file"; or "–"}
+Data volume: {working volume from PRODUCT_FILE and the path's complexity, for
+example "50 000 files, one query per file"; or "–"}
 
 ### What to implement
 1. {atomic unit of work}

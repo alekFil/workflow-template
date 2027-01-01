@@ -43,7 +43,7 @@ repository – report: "No current status.md. First run: `/report`".
 
 **Task cards:**
 
-- Open cards whose work is already in the code – propose `/close` or an update
+- Cards that `status.md` lists as looking done – propose `/close` or an update
 - Cards without a `## Plan` that are `in-progress` – propose fixing the status
 
 **Decisions:**
