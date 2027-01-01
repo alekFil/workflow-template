@@ -10,10 +10,9 @@ change. Two levels:
 
 ## Who creates an ADR
 
-Only the owner, with an explicit `/record`. Other skills (`/architect`, `/dev`,
-`/go`, `/sync`, `/summary`, `/retro`) never write an ADR. When they meet a decision
-that may deserve one, they list it as an **ADR candidate**: in the `## ADR
-candidates` section of the task card or in their report. The owner decides.
+Only the owner, with an explicit `/record`. Other skills never write an ADR. When
+they meet a decision that may deserve one, they list it as an **ADR candidate**: in
+the `## ADR candidates` section of the task card or in their report. The owner decides.
 
 With `DECISIONS_DIR=none` (contribution to someone else's project) ADRs are not kept
 at all: the upstream project has its own process.
@@ -30,8 +29,7 @@ at all: the upstream project has its own process.
 ## File
 
 `<DECISIONS_DIR>/YYYY-MM-DD-<slug>.md`, the date of the decision and a short
-lowercase `a-z0-9-` slug. The ID is unique from birth, so parallel branches do not
-collide and references never change.
+lowercase `a-z0-9-` slug. The file is never renamed: references use its ID.
 
 ```markdown
 ---

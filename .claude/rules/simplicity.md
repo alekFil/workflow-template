@@ -1,8 +1,6 @@
 # simplicity
 
-A task solves a real case with the smallest change in the place of its cause. Two
-failures look opposite and share a test: too much (a design for cases nobody had) and
-a workaround (a small change in the wrong place). Both are stopped here.
+A task solves a real case with the smallest change in the place of its cause.
 
 ## The `## Simplicity` section of a card
 
@@ -50,9 +48,3 @@ A workaround:
 When the minimal change of the cause costs more than the workaround, the owner
 chooses, and the card records the choice with its date. A temporary workaround goes
 only with the owner's «yes» and a card for the real change.
-
-## Who checks
-
-The author of a design reads it as meant, so the check is a second reader: the fresh
-agent of the second opinion in `/lead` and `/check-plan`. It names what is too much
-and what is a workaround, with the minimal change of the cause.

@@ -36,11 +36,10 @@ record the name in the card's frontmatter: `branch: fix/123-crash`.
   `--ff-only` on this machine. History stays linear. Nothing is pushed.
 - `pr` – `/close` pushes the task branch to `origin` and opens a pull request;
   people review and merge it on the hosting. A background watcher then updates the
-  local target and deletes the task branch. GitHub and GitLab are told apart by the
-  address of `origin` or by `HOSTING`; `gh` and `glab` are not required.
-  Choosing `pr` is the owner's standing permission to push task branches – only task
-  branches. After a rebase of an already pushed task branch, push it with
-  `--force-with-lease`; never force-push anything else.
+  local target and deletes the task branch. Choosing `pr` is the owner's standing
+  permission to push task branches – only task branches. After a rebase of an
+  already pushed task branch, push it with `--force-with-lease`; never force-push
+  anything else.
 - With `pr`, merge on the hosting with a merge commit or a rebase merge. A squash
   merge must keep the `Closes-Task:` trailer as the last line of the message,
   otherwise `workflow.sh done` misses the task.
@@ -54,8 +53,7 @@ cards, documentation, a one-line fix.
 - A change without a card waits uncommitted for the nearest pull request of the day
   and goes into it as a commit of its own: one change, one commit. The nearest pull
   request is a task branch before `/close` or the push of the kept checks in
-  `/lead`. With a rebase merge one commit is undone by one `git revert`, so a change
-  needs no pull request of its own.
+  `/lead`.
 - When no pull request comes that day, or the owner asks for one now, the changes
   get their own branch `feature/<slug>`, the slug names the change:
   `feature/factory-cards`. `/commit` creates it when the current branch is `main`

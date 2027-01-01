@@ -4,8 +4,7 @@ Settings referenced below – `.claude/workflow.conf`.
 
 ## Three classes of shared text
 
-Text that several branches edit is a source of merge conflicts. Every shared file
-belongs to one class:
+Every file that several branches edit belongs to one class:
 
 | Class              | Files                                                                     | Rule                                                                                                |
 | ------------------ | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
@@ -26,14 +25,9 @@ agreement step (`.claude/rules/skill-boundaries.md`).
 - `<DECISIONS_DIR>/` – ADRs, one file each, and the generated `README.md` index.
 - `<TASKS_DIR>/<slug>.md` – task cards.
 - `<TASKS_DIR>/<slug>.accept.sh` – optional acceptance script of one task for the
-  runner, not in git: the agent that does the task must not see it. Exit code 0 means
-  accepted. After a successful run the runner keeps its copy next to the run log and
-  deletes it here; `/lead` turns its checks into permanent tests of the project or
-  files of `run/checks/`.
-- `<TASKS_DIR>/<slug>.accept.ok` – the mark of the acceptance script after the second
-  opinion, not in git: `workflow.sh accept-ok <slug>` writes the SHA-256 of the
-  script. The runner runs only a script that matches its mark and deletes the mark
-  with the script.
+  runner, and `<slug>.accept.ok` – its mark by `workflow.sh accept-ok <slug>`. Both
+  are not in git; the agent that does the task must not see the script (`/lead`).
+  Exit code 0 and no `FAIL` line mean accepted.
 - `.context/blueprint.md` – how the system is built: components, flows, data,
   infrastructure. No purpose, no ADR table, no list of implemented features.
 - `.context/discussions/` – team discussions between people.
