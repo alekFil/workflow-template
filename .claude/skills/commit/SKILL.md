@@ -43,10 +43,14 @@ one.
 
 ### 3. Show the list of changes and ask for confirmation
 
-In `MERGE_MODE=pr`, if the code repository is on `main` or `dev`, the commit goes to
-a new branch (`.claude/rules/branching.md`, «No direct commits in `pr`»). Choose
-`feature/<slug>`: the slug of the card being worked on, otherwise a short name of the
-change. Print the branch above the list. `--force` does not lift this rule.
+In `MERGE_MODE=pr`, if the code repository is on `main` or `dev`, nothing is committed
+there (`.claude/rules/branching.md`, «No direct commits in `pr`»). Changes without a
+task wait uncommitted for the nearest pull request. Offer two options: wait, or
+commit now into a new branch for a pull request of their own. With the first, report
+that the changes wait and stop. With the second, and with `--force`, the commit goes
+to a new branch. Choose `feature/<slug>`: the slug of the card being worked on,
+otherwise a short name of the change. Print the branch above the list. `--force`
+does not lift this rule.
 
 With `--force` – print the list and go on to step 4 without waiting.
 

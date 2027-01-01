@@ -64,6 +64,12 @@ In `MERGE_MODE=pr` choose the pass:
 Run `git status` in both repositories. If there are uncommitted changes – suggest
 `/commit` first. Stop.
 
+Exception in `MERGE_MODE=pr`: changes without a task (other cards, documents) go into
+this pull request (`.claude/rules/branching.md`, «No direct commits in `pr`»). List
+them and offer to commit each change as a commit of its own. After the owner's «yes»
+commit them by `.claude/skills/commit/SKILL.md` and go on. After «no» – stop: the
+rebase of step 4 needs a clean working copy.
+
 If the project has `run/checks/` and the branch changes runtime behaviour (source
 code, migrations, image versions) without touching `run/checks/`, tell the owner which
 behaviour has no check. It is a reminder, not a stop.
