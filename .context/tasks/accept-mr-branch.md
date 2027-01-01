@@ -1,7 +1,7 @@
 ---
 title: "Runner: приемка ветки MR коллеги без агента"
 status: next
-priority: 33
+priority: 40
 created: 2026-12-28
 milestone: factory-team
 ---

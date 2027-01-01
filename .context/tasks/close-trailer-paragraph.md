@@ -1,8 +1,9 @@
 ---
 title: "Трейлеры закрытия в последнем абзаце сообщения"
 status: next
-priority: 34
+priority: 1
 created: 2026-12-29
+milestone: factory-project
 ---
 
 # Трейлеры закрытия в последнем абзаце сообщения

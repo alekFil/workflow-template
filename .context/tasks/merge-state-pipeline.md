@@ -1,7 +1,7 @@
 ---
 title: "Лидер видит pipeline перед просьбой слить MR"
 status: next
-priority: 12
+priority: 22
 created: 2026-12-22
 milestone: factory-remote
 ---

@@ -1,7 +1,7 @@
 ---
 title: "Runner: агент закончил ход посреди /go"
 status: next
-priority: 35
+priority: 3
 created: 2026-12-29
 milestone: factory-remote
 ---

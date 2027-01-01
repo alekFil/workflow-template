@@ -1,7 +1,7 @@
 ---
 title: "Runner: блокировка сервера на время проверок"
 status: next
-priority: 9
+priority: 20
 created: 2026-12-28
 milestone: factory-remote
 ---

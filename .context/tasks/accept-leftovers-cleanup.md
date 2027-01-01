@@ -1,7 +1,7 @@
 ---
 title: "Хвосты прогонов: скрипты приемки и ветки попыток закрытых задач"
 status: next
-priority: 36
+priority: 6
 created: 2026-12-29
 milestone: factory-remote
 ---
