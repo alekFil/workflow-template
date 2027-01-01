@@ -79,7 +79,8 @@ behaviour has no check. It is a reminder, not a stop.
 
 With `CODE_DIR=.` the card is on the task branch. Delete it there. A `hotfix/*`
 branch comes from `main` and has no card: its card is deleted on `dev` after the
-merge (end of step 6).
+merge (end of step 6). In `MERGE_MODE=pr` the deletion goes into the next pull
+request to `dev` as a change without a task.
 
 ```bash
 git rm <TASKS_DIR>/<slug>.md

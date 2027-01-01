@@ -211,6 +211,10 @@ curl -fsSL https://raw.githubusercontent.com/alekFil/workflow-template/main/scri
 
 The script removes the assistant files and cleans up related entries from `.gitignore` and `.git/info/exclude`. No commit is created – stage and commit the changes manually.
 
+Before it deletes anything, the script lists what it removes and asks to confirm. The
+list holds `CLAUDE.md` and `.context/` also when the project had them before the
+installation.
+
 ADRs and the product file stay at the places of `.claude/workflow.conf`. If they lie
 in `.context/`, the script removes the rest of `.context/` around them. A second run
 without `.claude/workflow.conf` keeps a `.context/` that has no workflow places.

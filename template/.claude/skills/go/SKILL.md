@@ -32,11 +32,11 @@ Settings – `.claude/workflow.conf`; cards – `.claude/rules/artifacts.md`; br
 
 1. **Pick.** Take open cards from `.claude/scripts/workflow.sh roadmap` in order of
    `depends`, then `priority`. Skip cards of a milestone the owner postponed
-   (`PRODUCT_FILE`, section `## Milestones`), cards with `waits`, cards whose `depends`
-   is outside the chain and still open, and cards whose work belongs to the owner
-   (another machine, consoles, production servers). A card the owner names in the
-   arguments is taken even if a rule above skips it. Print the chosen list and the
-   skipped cards with the reason, then start without waiting.
+   (`PRODUCT_FILE`, section `## Milestones`, if present), cards with `waits`, cards
+   whose `depends` is outside the chain and still open, and cards whose work belongs
+   to the owner (another machine, consoles, production servers). A card the owner
+   names in the arguments is taken even if a rule above skips it. Print the chosen
+   list and the skipped cards with the reason, then start without waiting.
 2. **One branch.** The branch is `feature/<slug of the first card>`. Each card runs
    steps 3–7 of the algorithm on it: its plan, code, polish, checks and commits with
    its own `Task:` trailer. A finished card is deleted at once by its own commit
@@ -47,7 +47,7 @@ Settings – `.claude/workflow.conf`; cards – `.claude/rules/artifacts.md`; br
 4. **Close.** Step 8 once for the whole branch. The cards are already deleted, so
    `/close` skips its card step. A pull request title is the title of the first card
    plus `+ N more`.
-5. **Report.** One section per card: what was done, «Решил без вас», ADR
+5. **Report.** One section per card: what was done, "Decided without you", ADR
    candidates; then the skipped cards and where the chain stopped.
 
 A card that was never discussed gets more decisions by the rule below. Say in the
@@ -141,7 +141,8 @@ Stop, describe the problem and options, wait for the owner:
 ## Report
 
 In the communication language (`CLAUDE.md` → Language), by
-`.claude/rules/technical-text-style.md` when the language is Russian:
+`.claude/rules/technical-text-style.md` when the language is Russian. Section names
+stay in English as written here: `/lead` finds the sections by them.
 
 - "Deviations from the card" – the first line of the report when there is one: the
   requirement, why it is not met, what was done instead;
