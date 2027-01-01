@@ -75,8 +75,8 @@ it finds before the stand run.
 
 Then go through the existing checks. If the release changes a behaviour on purpose,
 update its check in the same branch and name the ADR in the commit. If it does not – the
-check stays as it is, and its failure is a regression. Never delete or weaken a check
-to make a run pass.
+check stays as it is, and its failure is a regression (`run/checks/README.md`, «When
+to change or delete»).
 
 ### 3. Script structure
 
@@ -102,9 +102,8 @@ it executes. Beyond the header:
   return what the runbook promises.
 - **Rollback** – never skipped: a rollout without a proven rollback is not rehearsed.
 
-Do not rely on `set -e` inside `$(…)`: bash turns it off there, and a failed command
-in a substitution does not stop the check. A call whose output is captured ends with
-`|| stop "…"` (or `|| exit 1` inside a helper).
+A call whose output is captured ends with `|| stop "…"` (`run/checks/README.md`),
+or with `|| exit 1` inside a helper of `run/stand/`.
 
 ### 4. After the rollout to production
 

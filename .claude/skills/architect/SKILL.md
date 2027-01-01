@@ -27,8 +27,8 @@ In this mode:
 Task cards and the current task – `.claude/rules/artifacts.md`.
 
 - If the discussion is about an existing card – use it.
-- If there is no card – create it as step 4 of `.claude/skills/task/SKILL.md`
-  says, with `## Simplicity`.
+- If there is no card – create it as steps 1–4 of `.claude/skills/task/SKILL.md`
+  say, with `## Simplicity`.
 - Discussion without a plan (exploration, clarification) needs no card.
 
 ## Branch check (before writing the plan)

@@ -67,7 +67,7 @@ step without an expected value is not a check – it is a log dump.
 
 The scenario `run/run_<os>.sh` is rewritten for each step. Do not append to the previous
 step: stale steps run again and hide what the current one tests. For `run/run_win.sh`
-read step 6 first.
+read `.claude/skills/run-script/skeleton/windows.md` first.
 
 Two things are **not** rewritten and not copied into the scenario:
 
@@ -135,9 +135,10 @@ writing the script.
 
 - `bash -n run/run_<os>.sh` before committing.
 - Do not commit yourself: offer «Commit by `/commit`?»
-  (`.claude/rules/skill-boundaries.md`, «An offer to commit»). After the commit, in
-  `MERGE_MODE=pr`, push the task branch: the owner pulls it from `origin`. Inside
-  `/go` the script goes into the commits of the task.
+  (`.claude/rules/skill-boundaries.md`, «An offer to commit»). After the commit,
+  when the owner asked to run the script, push only the task branch
+  (`git push -u origin <branch>`): the owner pulls it from `origin`. Inside `/go`
+  the script goes into the commits of the task.
 - Tell the owner the exact command, roughly how long the run takes, and where the run
   stops for a decision, if anywhere.
 

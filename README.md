@@ -162,7 +162,7 @@ decisions run only when the owner types them. See `.claude/rules/skill-boundarie
 /architect <topic>
 ```
 
-Claude suggests the next card, asks clarifying questions, checks the task against
+Claude asks clarifying questions, checks the task against
 the product non-goals and writes `## Plan` into the card on `feature/<slug>`.
 
 ```text

@@ -57,7 +57,9 @@ report which cards went without a discussion.
 ## Algorithm
 
 1. **Card.** Find the current task card. If there is none, create it from the
-   discussion as step 4 of `.claude/skills/task/SKILL.md` says, with `## Simplicity`.
+   discussion as steps 1–4 of `.claude/skills/task/SKILL.md` say, with
+   `## Simplicity`. A rejected card with the same task is a hard stop; a stop signal
+   of `simplicity.md` goes by «Decision rule».
 2. **Branch.** In the code repository, if not on the task branch of the card
    (`feature/<slug>`, `hotfix/<slug>` or the card's `branch:`) – create
    `feature/<slug>` from the integration branch (`.claude/rules/branching.md`).
@@ -112,6 +114,7 @@ Stop, describe the problem and options, wait for the owner:
 
 - owner-only steps: `git push` beyond what `/close` does in `MERGE_MODE=pr`, merge
   `dev` → `main`, release tags, external consoles and accounts;
+- a rejected card with the same task (step 1);
 - deploy and anything that reads or writes production or real user data;
 - a conflict with an accepted ADR or with the product boundary and non-goals in
   `PRODUCT_FILE`;
@@ -146,17 +149,18 @@ stay in English as written here: `/lead` finds the sections by them.
   requirement, why it is not met, what was done instead;
 - what was done, with the branch, the commits and where they went (merged or pull
   request);
-- verification: what ran and passed, what was not run and why. "Not run" never holds
-  a step of the chain or a required command of the project: if one did not run, the
-  run is not complete, and the first line of the report says so;
+- "Verification" – what ran and passed;
+- "Not run" – what was not run and why. It never holds a step of the chain or a
+  required command of the project: if one did not run, the run is not complete, and
+  the first line of the report says so;
 - "Flaky tests" – each test that failed and passed on a rerun, with the output of the
   failure, or "none";
 - a risk names the steps, the expected and the actual behaviour; a risk without them
   is not reported;
 - "Decided without you" – decisions taken by the rule above, or "none";
-- ADR candidates, or "none";
-- what remains for the owner: push, release, review, steps outside this machine.
+- "ADR candidates", or "none";
+- "Remains for the owner" – push, release, review, steps outside this machine.
 
 With `--runner` the report does not say whether a pull request exists or whether the
 branch is merged: the run cannot know it. It says that the runner delivers the
-branch, and what remains for the owner leaves out push and the pull request.
+branch, and "Remains for the owner" leaves out push and the pull request.

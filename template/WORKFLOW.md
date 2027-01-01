@@ -164,9 +164,9 @@ name counts: `template:polish` or `polish-lite` does not.
 - The runner then delivers nothing: no task branch, no push, no pull request. The
   work stays in `attempt/<slug>-<n>` and the sandbox stays, as after `check-failed`.
 - A failed check gives `check-failed`, the steps are not looked at.
-- `--accept-only` starts no agent and does not look for the steps. Deliver the run
-  with `--accept-only` or with `--accept-only --base attempt/<slug>-<n>`, then do
-  the missing step on the task branch: its commits go to the pull request.
+- `--accept-only` starts no agent and does not look for the steps. After
+  `incomplete` `/lead` never uses it, plain or with `--base attempt/<slug>-<n>`: it
+  runs the agent from the attempt, `runner.py <slug> --base attempt/<slug>-<n>`.
 
 ### Kept checks
 
@@ -562,8 +562,9 @@ How the leader works:
   that measure time.
 - Tasks you approve as a batch go into one pull request at the end. Documents and
   cards the leader writes along the way go into the same pull request.
-- When a task needs your decision, the leader marks the card `waits:`, takes the next
-  independent task and puts the question into its report. It does not stop the queue.
+- When a task needs your decision, the leader marks the card `waits:` and `blocks:`,
+  takes the next independent task and puts the question into its report. It does not
+  stop the queue.
 - The leader tells your refusal from a refusal of the auto mode check.
 
 Several projects on one server share its CPU and the subscription limit. Start Runners
@@ -648,7 +649,7 @@ ready.
    docs/product.md → .context/blueprint.md → open tasks → .context/status.md
 
 1. Pick a task
-   → workflow.sh roadmap (or /task <title> for a new one)
+   → /roadmap or .claude/scripts/workflow.sh roadmap (or /task <title> for a new one)
 
 2. Discuss
    → /architect

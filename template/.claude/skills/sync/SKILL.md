@@ -61,8 +61,8 @@ repository – report: "No current status.md. First run: `/report`".
 - Outdated instructions
 
 Proposals go into `.claude/rules/project-workflow.md`. The other rules belong to the
-template, and `update` replaces them (`CLAUDE.md`): name their mismatch as a note for
-the template.
+template, and `update` replaces them (see `CLAUDE.md`, «Workflow rules»): name their
+mismatch as a note for the template.
 
 **CLAUDE.md:**
 

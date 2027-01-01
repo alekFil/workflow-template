@@ -31,8 +31,8 @@ Settings – `.claude/workflow.conf`; classes of shared text –
    ("wait for agreement") apply every proposal you would recommend for
    `.context/blueprint.md`, task card statuses, `.claude/rules/project-workflow.md`
    and the generated ADR index. An edit of another rule of the template goes into
-   the report: `update` replaces those files (`CLAUDE.md`). Exceptions – list them
-   in the report, do not apply:
+   the report: `update` replaces those files (see `CLAUDE.md`, «Workflow rules»).
+   Exceptions – list them in the report, do not apply:
    - `PRODUCT_FILE` and `CLAUDE.md` – curated by the owner;
    - ADR candidates – only the owner records ADRs (`/record`);
    - a card that looks done – do not delete it: a task closes by `/close` or by

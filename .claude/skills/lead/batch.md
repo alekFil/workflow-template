@@ -31,11 +31,11 @@ batch is `feature/<batch-name>`.
    the skipped tasks in the final report. A repeat goes by «Run limits».
 4. **A decision of the owner.** When a task needs the owner (the acceptance failed
    because of a change of behaviour or of a contract), do not deliver its branch and
-   do not change the script. Set `waits: owner's decision: <question>` on its card,
-   take the next independent task and put the question into the final report. The
-   owner answers all the questions of the batch at once. Do not wait for the owner.
-   When no independent task is left, send the owner the questions by a push
-   notification, if the session has one.
+   do not change the script. Set `waits: owner's decision: <question>` and `blocks:`
+   (what the wait holds) on its card, take the next independent task and put the
+   question into the final report. The owner answers all the questions of the batch
+   at once. Do not wait for the owner. When no independent task is left, send the
+   owner the questions by a push notification, if the session has one.
 5. **Batch branch.** After the last task create `feature/<batch-name>` from the last
    accepted branch. Run the full project checks there. Then follow steps 1–6 of
    `.claude/skills/close/SKILL.md`: no card on this branch, so step 3 is skipped. The

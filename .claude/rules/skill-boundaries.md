@@ -35,3 +35,5 @@ git commands instead. The «yes» covers one offer; the next commit needs a new 
   start it; with `LEAD=manual` only the owner starts it. It starts
   the runner, commits and runs `/close` only after the owner's explicit «yes» to that
   task. The «yes» covers one task, or the tasks of a batch the owner named in it.
+- **`/run-script`** pushes its task branch after the commit as its own step 7, when
+  the owner asked to run the script: the owner runs it from `origin`.

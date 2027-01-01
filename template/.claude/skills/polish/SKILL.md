@@ -98,8 +98,8 @@ For each item: apply / skip / discuss?
 Wait for per-item response. Accept batch responses ("apply 1,3,5" / "skip all
 simplify" / "apply all").
 
-Called from `/go`: do not wait. Apply every finding you would recommend, skip the
-rest, and list both in the report of step 6.
+Called from `/go`: do not wait; `/go` step 5 says which findings to apply. List the
+applied and the skipped ones in the report of step 6.
 
 ### 5. Apply confirmed fixes
 
