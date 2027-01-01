@@ -296,6 +296,11 @@ integration branch, and the task branches would need a rebase.
 
 - The script checks the result, not the way: the agent chooses the solution.
 - Before the run the script fails, and fails on the points the task is for.
+- Each `[new]` line fails before the run by its comparison: the check ran and saw
+  the old result. A broken script fails too, and it proves nothing: a syntax error,
+  a tool that is not installed, a wrong path to a file of the project. Read the
+  output of each failed `[new]` line before the run and name the absent behaviour
+  that fails it.
 - The script also checks what must not change: files of the owner, neighbor modes.
 - The script prints one check line per check, so the reason of a failure is visible:
   `OK` or `FAIL`, a space, the marker `[new]` (must appear: fails before, passes
