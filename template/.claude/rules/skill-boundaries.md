@@ -17,6 +17,15 @@ Skills that change git state or decisions (`/commit`, `/close`, `/dev`, `/go`,
 `/summary`, `/record`, `/roadmap`) have `disable-model-invocation: true`: only the
 owner starts them.
 
+## An offer to commit
+
+A session may offer to commit or to open a pull request, naming the skills:
+«Commit and open a PR by `/commit` and `/close`?». The owner's «yes» to the offer
+starts those skills by their files: read `.claude/skills/commit/SKILL.md` and follow
+it step by step, then `.claude/skills/close/SKILL.md` for the pull request, its
+watcher included. Never commit, push or open a pull request by your own sequence of
+git commands instead. The «yes» covers one offer; the next commit needs a new one.
+
 ## Exceptions
 
 - **`/go`** – the owner's explicit permission to chain `/check-plan` → `/commit` →
