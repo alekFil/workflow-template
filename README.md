@@ -97,7 +97,6 @@ context; the code is cloned into `code/` and never receives workflow files.
 | Command | Action |
 | --- | --- |
 | `/task` | Add a task card, or reject one with a reason |
-| `/next` | Suggest the next task card for discussion |
 | `/roadmap` | All cards by milestone with order and dependencies; groom the queue |
 | `/architect` | Discuss, check the product boundary, write the plan into the card |
 | `/check-plan` | A fresh agent rechecks the plan of a card; Claude verifies each finding |
@@ -160,8 +159,7 @@ decisions run only when the owner types them. See `.claude/rules/skill-boundarie
 ## What a session looks like
 
 ```text
-/next
-/architect
+/architect <topic>
 ```
 
 Claude suggests the next card, asks clarifying questions, checks the task against

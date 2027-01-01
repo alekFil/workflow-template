@@ -46,14 +46,13 @@ Also worth setting up early:
 
 ## Commands
 
-Type `/command` in the Claude Code prompt. Ten skills run only when you type them:
-`/architect`, `/close`, `/commit`, `/dev`, `/go`, `/next`, `/organize`, `/record`,
-`/roadmap`, `/summary`. Claude may also start the rest on a matching request.
+Type `/command` in the Claude Code prompt. Nine skills run only when you type them:
+`/architect`, `/close`, `/commit`, `/dev`, `/go`, `/organize`, `/record`, `/roadmap`,
+`/summary`. Claude may also start the rest on a matching request.
 
 | Command          | Arguments                             | What happens                                                                                                                          |
 | ---------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `/task`          | `[title]` or `reject <slug> <reason>` | Add a task card to `.context/tasks/`, or reject one with a reason                                                                     |
-| `/next`          | `[head N]` or `[slug]`                | Suggest the next task card and open it for discussion                                                                                 |
 | `/roadmap`       | `[note]`                              | Show all cards by milestone with order and dependencies, groom the queue                                                              |
 | `/architect`     | `[topic]`                             | Discuss architecture → write the plan into the task card                                                                              |
 | `/check-plan`    | `[slug]`                              | A fresh agent rechecks the plan of a card; Claude verifies each finding                                                               |
@@ -649,7 +648,7 @@ ready.
    docs/product.md → .context/blueprint.md → open tasks → .context/status.md
 
 1. Pick a task
-   → /next            (or /task <title> for a new one)
+   → workflow.sh roadmap (or /task <title> for a new one)
 
 2. Discuss
    → /architect

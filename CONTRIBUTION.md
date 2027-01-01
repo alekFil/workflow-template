@@ -22,7 +22,6 @@ Two independent layers:
 1. `/lead` – a request in plain words (`LEAD=auto`): card, second opinion, your
    «yes», runner or by hand, pull request.
 2. By hand, without `/lead`:
-   - `/next` – pick a task card from `.context/tasks/`
    - `/architect` – design, write the plan into the task card
    - `/dev` – implement the plan
    - `/commit` – commit changes

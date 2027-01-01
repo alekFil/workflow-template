@@ -124,7 +124,7 @@ new_repo update
 install_from "$ROOT" "${ANSWERS[@]}"
 # Local changes after the installation.
 echo "my change" >> "$REPO_DIR/.claude/skills/commit/SKILL.md"   # template changed too
-echo "my change" >> "$REPO_DIR/.claude/skills/next/SKILL.md"     # template did not
+echo "my change" >> "$REPO_DIR/.claude/skills/record/SKILL.md"   # template did not
 echo "my change" >> "$REPO_DIR/.claude/rules/profiles.md"        # template removed it
 echo "project version" > "$REPO_DIR/.claude/rules/taken.md"      # same name as a new file
 echo "project rule" > "$REPO_DIR/.claude/rules/project-workflow.md"
@@ -141,7 +141,7 @@ update_from "$NEW" ok --yes </dev/null
 expect_same .claude/skills/close/SKILL.md "$T/.claude/skills/close/SKILL.md"
 grep -q "my change" "$REPO_DIR/.claude/skills/commit/SKILL.md" || fail "--yes replaced a changed file"
 grep -q "new version" "$REPO_DIR/.claude/skills/commit/SKILL.md" && fail "--yes took the new version"
-grep -q "my change" "$REPO_DIR/.claude/skills/next/SKILL.md" || fail "a changed file was replaced"
+grep -q "my change" "$REPO_DIR/.claude/skills/record/SKILL.md" || fail "a changed file was replaced"
 expect_missing .claude/rules/no-dead-code.md
 grep -q "my change" "$REPO_DIR/.claude/rules/profiles.md" || fail "a changed removed file was deleted"
 expect_file .claude/rules/new-rule.md "new rule"
