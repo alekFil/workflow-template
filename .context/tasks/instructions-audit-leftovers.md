@@ -21,7 +21,10 @@ depends: instructions-audit-rest
    сокращения.
 3. **Cost** – правки текста в существующих файлах.
 4. **Cheaper** – нет.
-5. **Known limit** – многословие решают карточки `shorten-*`.
+5. **Known limit** – многословие решают карточки `shorten-*`. `findings.sh` не
+   сравнивает число пунктов отчета и карточки: сверка по новой строке «Findings»
+   ручная. Образец карточки в `artifacts.md` не менялся: разделы названы строкой
+   списка.
 6. **Cause** – сведение отчетов в карточку шло по памяти, без сверки пунктов.
 
 ## Находки
@@ -32,7 +35,8 @@ depends: instructions-audit-rest
    → instructions-audit-leftovers
 2. `CLAUDE.md` обоих слоев, «Navigation»: текущая задача – «card named after the
    branch»; `artifacts.md` учитывает поле `branch:` и карточку `in-progress` на
-   `main`. Нужна ссылка на `artifacts.md`. → instructions-audit-leftovers
+   `main`. Нужна ссылка на `artifacts.md`. «Да» владельца на правку корневого
+   `CLAUDE.md` – 2027-01-01. → instructions-audit-leftovers
 3. `artifacts.md`: образец карточки и список полей не называют `## Simplicity`
    (`simplicity.md`) и `## ADR candidates` (`adr-discipline.md`).
    → instructions-audit-leftovers
