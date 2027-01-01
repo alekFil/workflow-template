@@ -76,6 +76,7 @@ Rules in `.claude/rules/` load automatically:
 - `profiles.md` – where code and context live: project, own OSS, contribution
 - `skill-boundaries.md` – a skill does not run its neighbor automatically
 - `reporting.md` – «done» only after a check, numbers add up, promises recorded
+- `simplicity.md` – a real case, the smallest change, in the place of its cause
 - `text-conventions.md`, `markdown-conventions.md`, `technical-text-style.md` – text
   and markup
 

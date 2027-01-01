@@ -85,6 +85,9 @@ Edit:
 
 - One plan – one coherent task. Touches more than three components – suggest
   splitting into several cards.
+- The plan starts from the minimal version of `## Simplicity`
+  (`.claude/rules/simplicity.md`); each addition names its own case. A stop signal of
+  the rule – show the owner the minimal change of the cause first.
 - Explicit dependencies. If a task depends on something unimplemented – mark it as a
   blocker.
 - Constraints over wishes. One hard prohibition beats three soft "preferably".
