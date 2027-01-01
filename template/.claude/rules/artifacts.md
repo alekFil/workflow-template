@@ -14,20 +14,21 @@ Every file that several branches edit belongs to one class:
 
 `.context/status.md` is not committed (`.gitignore`): `/report` regenerates it.
 
-Exception: `/summary` applies its edits of `.context/blueprint.md` without the
-agreement step (`.claude/rules/skill-boundaries.md`).
+The owner agrees to the shown text of the edit. Exception: `/summary` applies its
+edits of `.context/blueprint.md` without the agreement step
+(`.claude/rules/skill-boundaries.md`).
 
 ## Where things live
 
 - `<PRODUCT_FILE>` – what the product is and why: purpose, users, principles,
-  non-goals, product boundary. Only the owner decides its content: the agent
-  writes an edit only after the owner's «yes» to the shown text.
+  non-goals, product boundary. Only the owner decides its content (the table
+  above).
 - `<DECISIONS_DIR>/` – ADRs, one file each, and the generated `README.md` index.
 - `<TASKS_DIR>/<slug>.md` – task cards.
 - `<TASKS_DIR>/<slug>.accept.sh` – optional acceptance script of one task for the
   runner, and `<slug>.accept.ok` – its mark by `workflow.sh accept-ok <slug>`. Both
-  are not in git; the agent that does the task must not see the script (`/lead`).
-  Exit code 0 and no `FAIL` line mean accepted.
+  are not in git; the agent that does the task must not see the script. The format
+  of the script – `/lead`, «Acceptance rules».
 - `.context/blueprint.md` – how the system is built: components, flows, data,
   infrastructure. No purpose, no ADR table, no list of implemented features.
 - `.context/discussions/` – team discussions between people.
@@ -69,7 +70,8 @@ What and why, in a few sentences.
   section `## Milestones`, if the file has it. There is no roadmap file: the
   roadmap is generated from cards.
 - `/architect` adds the `## Plan` section to the card and sets `in-progress`.
-- `/close` deletes the card of a finished task. The deleting commit carries the
+- `/close` deletes the card of a finished task, `/roadmap` «Done» – a card whose
+  work is already merged. The deleting commit carries the
   trailer `Closes-Task: <slug>`, so the history of done tasks is
   `.claude/scripts/workflow.sh done`. There is no list of done tasks in files.
 - Implementation commits carry the trailer `Task: <slug>`, so

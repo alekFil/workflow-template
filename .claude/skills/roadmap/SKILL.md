@@ -22,15 +22,17 @@ is left to `/report`. The roadmap itself is generated: `workflow.sh roadmap`.
 
 ### 1. Branch
 
-Grooming edits many cards at once. The edits are changes without a task. Their
-place: in devmeta profiles – `main` of the context repository; otherwise with
-`MERGE_MODE=pr` – `.claude/rules/branching.md`, «No direct commits in `pr`»; with
-`MERGE_MODE=local` – the integration branch.
+Grooming edits many cards at once. The edits are changes without a task.
 
-- `MERGE_MODE=local` on a task branch (`feature/*`, `hotfix/*`, a card's `branch:`)
-  – show the map (steps 2–3) only and say that edits wait for the integration
-  branch: a task branch touches only its own card.
-- Otherwise – go to the place above before step 6.
+- `MERGE_MODE=local` and the repository of the cards is on a task branch
+  (`feature/*`, `hotfix/*`, a card's `branch:`) – show the map (steps 2–3) only and
+  say that edits wait for the integration branch: in `local` a change without a
+  task has no pull request to go with.
+- Otherwise – before step 6 go to the place of the edits: in devmeta profiles –
+  `main` of the context repository; with `MERGE_MODE=pr` –
+  `.claude/rules/branching.md`, «No direct commits in `pr`» (on a task branch: this
+  branch, each change a commit of its own); with `MERGE_MODE=local` – the
+  integration branch.
 
 ### 2. Gather inputs
 
@@ -139,8 +141,7 @@ Only confirmed changes, only in the place of step 1:
 - A card that starts or stops waiting gets or loses `waits` and `blocks` together.
 
 The direction of a milestone (two or three lines) lives in `PRODUCT_FILE`, section
-`## Milestones`. Only the owner decides that file: show the text and write it only
-after the owner's «yes» to it.
+`## Milestones`. It is a curated file: `.claude/rules/artifacts.md`.
 
 ### 7. Write a discussion – only for a large grooming
 

@@ -50,11 +50,11 @@ tasks for one go are a batch: read `.claude/skills/lead/batch.md` now.
    - The card holds the estimate («Size of the task») and `## Simplicity`
      (`.claude/rules/simplicity.md`). A stop signal goes to the owner before step 3.
    - Data as a list (files, rows, users): the card names the working volume from
-     `<PRODUCT_FILE>`; if it names none, ask the owner in step 1. The acceptance
-     measures the time on this volume with a margin of 2 times, on synthetic data
-     that a script of the project builds. The card names the conditions: the worst
-     of 3 measurements, the data and the role as in the product. The agent measures
-     in the same conditions.
+     `<PRODUCT_FILE>`; if it names none, ask the owner before step 3. The
+     acceptance measures the time on this volume with a margin of 2 times, on
+     synthetic data that a script of the project builds. The card names the
+     conditions: the worst of 3 measurements, the data and the role as in the
+     product. The agent measures in the same conditions.
    - Findings of a previous run go into the card without words about the time limit
      or the timeout. Never ask the agent to hurry. A task that does not fit
      `RUNNER_TIMEOUT` is split («Size of the task»), or the limit is raised after the
@@ -62,7 +62,7 @@ tasks for one go are a batch: read `.claude/skills/lead/batch.md` now.
 3. **Acceptance script.** Write `<TASKS_DIR>/<slug>.accept.sh` by «Acceptance
    rules» and `.claude/skills/lead/acceptance.md`; read that file now. Run the script
    on the current code: it must fail, and fail on the points the task is for.
-4. **Second opinion.** Start one fresh reviewer as `/check-plan` step 2 does
+4. **Second opinion.** Start one fresh reviewer with the `Agent` tool
    (`general-purpose`, never `fork`, edits nothing in the repository). It may build
    variants in a temporary copy outside the repository. Two steps:
    - it gets the card only and lists its own checks, and names what in the card is
@@ -104,12 +104,12 @@ tasks for one go are a batch: read `.claude/skills/lead/batch.md` now.
    places only a person can judge. Where the report contradicts the JSON (push, pull
    request, status), the JSON is right.
    - Pass to the owner verbatim the sections of the report «Deviations from the
-     card», «Not run», «Decided without you», ADR candidates and what remains for the
-     owner. A deviation from the card is a question to the owner.
+     card», «Not run», «Decided without you», «ADR candidates» and «Remains for the
+     owner». A deviation from the card is a question to the owner.
    - «Not run» holds a step of the chain or a required command of the project: do
      not ask for a merge. Run the command of the project on the task branch first.
-     A missing call of `/polish` or `/code-review` makes the run `incomplete`, not
-     `finished`; a missing `/check-plan` needs a new run of the agent.
+     A missing `/check-plan` needs a new run of the agent: it counts as the repeat
+     of «Run limits».
    - Each flaky test of the report gets a card named after the test.
    - A risk without steps, expected and actual behaviour: check it yourself, or do
      not pass it on.
@@ -130,11 +130,11 @@ tasks for one go are a batch: read `.claude/skills/lead/batch.md` now.
    With `KEPT_CHECKS` in `.claude/workflow.conf`, the permanent checks go there: the
    runner refuses a run whose agent changed them. Run the full project check
    (`RUNNER_CHECK`) in one run with the new tests inside it, not the new tests alone.
-   Then commit `test: keep the
-   acceptance of <slug>` with `Task: <slug>`. In `MERGE_MODE=pr` push the task
-   branch: the pull request updates. Uncommitted changes without a task go into the
-   same push, each change as a commit of its own (`.claude/rules/branching.md`, «No
-   direct commits in `pr`»).
+   Then commit `test: keep the acceptance of <slug>` with `Task: <slug>`. In
+   `MERGE_MODE=pr` push the task branch: the pull request updates. Outside a batch,
+   uncommitted changes without a task go into the same push, each change as a commit
+   of its own (`.claude/rules/branching.md`, «No direct commits in `pr`»). In a batch
+   they wait for the batch branch (`.claude/skills/lead/batch.md`).
 10. **Report.** Status, the pull request link, the decisions of the agent, your
     review, the kept checks, the use of the limits (`rate_limit`), the version the
     owner chose and the deferred cards, if the task grew. The new and changed tests
@@ -142,8 +142,10 @@ tasks for one go are a batch: read `.claude/skills/lead/batch.md` now.
     reads this list instead of the code of the tests. In `MERGE_MODE=pr` ask for a
     merge only after a green pipeline of the pull request that you saw yourself; if
     you cannot see the pipeline, say so and do not ask for a merge. Then:
-    - `MERGE_MODE=pr`: start the watcher of `/close` step 6 for the branch. On
-      `MERGED` run the command from `next` and report.
+    - `MERGE_MODE=pr`: start the watcher of `/close` step 6 for the branch and the
+      target of its pull request: the base of the run when `origin` has it
+      (`--base`), otherwise the integration branch. On `MERGED` run the command
+      from `next` and report.
     - `MERGE_MODE=local`: the command in `next` merges the branch. Run it only after
       the owner agrees.
 
@@ -162,6 +164,10 @@ yourself and name it; beyond them the owner chooses:
   `runner.py <slug> --base attempt/<slug>-<n>`;
 - from scratch: a run of the agent from the integration branch.
 
+After `incomplete` never use `--accept-only`, plain or with `--base attempt/...`: it
+does not look for the steps. Run the agent from the attempt: the run counts as the
+repeat of «Run limits».
+
 Never commit in the sandbox of the runner or on the branch of the attempt, and never
 bypass hooks: the runner delivers only the attempt as it saved it.
 
@@ -171,8 +177,8 @@ Read the diff and the log of the failed check first: the script may be wrong, no
 code. The sandbox of the run stays and holds the finished branch. Before you call the
 failure real, see what the check saw: the element it counted, the response it got.
 
-- The code is wrong: report it. A new run of the agent goes by «Run limits» and may
-  start with `--base` from the branch of the attempt, which holds the same branch.
+- The code is wrong: report it. A new run of the agent goes as after a failed run
+  (above): the branch of the attempt holds the finished branch.
 - The failed check shows a change of behaviour (a kept call returns an error, a
   public contract changed): the owner decides whether the change stays. Never adapt
   the script to it.
@@ -202,16 +208,15 @@ defect of the product.
 
 Per task, without a new «yes» of the owner:
 
-- runs of the agent: 2 – the first and one repeat for a real defect of the code, the
-  card names what was wrong;
+- runs of the agent: 2 – the first and one repeat: for a real defect of the code (the
+  card names what was wrong), after `incomplete` or after a missing step;
 - `--accept-only` runs, with or without `--base attempt/...`: 3, each after the second
   opinion on its fix.
 
-The next run beyond a limit needs the owner's «yes».
-
 A run lost by your own mistake (started before the second opinion) does not count;
-the report names it on a separate line. At the limit, set `waits:` on the card, say
-why the attempts failed, and propose: rewrite the card, split the task, or drop it.
+the report names it on a separate line. At the limit, set `waits:` and `blocks:` (what
+the wait holds) on the card, say why the attempts failed, and propose: rewrite the
+card, split the task, or drop it.
 
 ### Size of the task
 
