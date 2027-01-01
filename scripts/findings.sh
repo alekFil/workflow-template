@@ -32,7 +32,7 @@ count=0
 for f in "${files[@]}"; do
     out=$(awk -v file="${f#"$ROOT"/}" '
         function flush() {
-            if (start && text !~ /→|отклонено:|rejected:/)
+            if (start && text !~ /→ *`?[a-z0-9-]+|отклонено:|rejected:/)
                 printf "%s:%d: %s\n", file, start, first
             start = 0; text = ""
         }
