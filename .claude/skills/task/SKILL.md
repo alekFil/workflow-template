@@ -28,5 +28,5 @@ $ARGUMENTS
 
 ## Reject a card
 
-Set `status: rejected` and add a `## Reason` section with one or two sentences. The
-card stays, so the idea is not proposed again.
+Set `status: rejected` and add a `## Reason` section, as
+`.claude/rules/artifacts.md` («Task cards») defines them.

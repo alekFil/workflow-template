@@ -43,7 +43,9 @@ therefore always a file in `run/checks/`, never a step of the scenario.
 
 ### 1. Pin the production state
 
-From the previous release runbook, `CLAUDE.md` contracts and memory, write down:
+Read the production state from `.claude/stand.md` and `run/stand/prod.sh`. Check
+them against the previous release runbook. If they disagree, ask the owner. Write
+down:
 
 - image versions on production of every service the release touches – the application,
   workers, external services and their stubs;

@@ -45,8 +45,8 @@ Tell the owner the chosen path in one sentence. The owner can change it.
      the old calls under what must stay: the agent keeps them working from the
      first attempt.
    - A threshold of the acceptance (time, size, count) comes from the owner. When
-     the request names none, propose a number in step 1 and write the answer into
-     the card. Never set a threshold yourself.
+     the request names none, ask the owner for a number before step 3 and write
+     the answer into the card. Never set a threshold yourself.
    - The card holds the estimate of the task, see «Size of the task».
    - The card holds `## Simplicity` by `.claude/rules/simplicity.md`. A stop signal
      of the rule goes to the owner before step 3.
@@ -76,8 +76,7 @@ Tell the owner the chosen path in one sentence. The owner can change it.
 
    Build a good solution in a temporary copy only when it takes a few lines and a few
    minutes; the script must pass on it. Otherwise skip it: a larger solution is the
-   task itself. If the run ends with `check-failed`, follow «After `check-failed`»
-   below.
+   task itself.
 
    Then mark the script: the runner starts no agent for a script without the mark or
    changed after it (`accept-unreviewed`).
@@ -101,6 +100,7 @@ Tell the owner the chosen path in one sentence. The owner can change it.
    ```
 
    Do not poll: the notification comes when the runner exits. Read the JSON result.
+   If the run ends with `check-failed`, follow «After `check-failed`» below.
 8. **Review.** Read the diff of the task branch, the `report` of the agent, its
    decisions and what it did not check. Check here what can be checked here. Read the
    places only a person can judge. Where the report contradicts the JSON (push, pull
@@ -276,8 +276,8 @@ batch is `feature/<batch-name>`.
    do not change the script. Set `waits: owner's decision: <question>` on its card,
    take the next independent task and put the question into the final report. The
    owner answers all the questions of the batch at once. Do not wait for the owner.
-   When no independent task is left, send the owner a notification with the
-   questions.
+   When no independent task is left, send the owner the questions by a push
+   notification, if the session has one.
 5. **Batch branch.** After the last task create `feature/<batch-name>` from the last
    accepted branch. Run the full project checks there. Then follow steps 1–6 of
    `.claude/skills/close/SKILL.md`: no card on this branch, so step 3 is skipped. The
@@ -354,7 +354,9 @@ missing pin. A job only CI runs fails the pull request after the runner accepted
 
 ## Handoff
 
-After `/close` of a task, and after each task of a batch, rewrite
+After the report of step 10, after a task is delivered (`finish-merge` of a pull
+request, the merge in `MERGE_MODE=local`, or `/close` by hand), and after each task
+of a batch, rewrite
 `.context/notes/handoff.md` (not in git) as a whole. The file holds the current state
 only:
 

@@ -131,10 +131,10 @@ Only confirmed changes, only in the place of step 1:
 
 - Slugs never change: a slug is the branch name and the value of `Task:` and
   `Closes-Task:` trailers. A split creates new cards with new slugs (`/task` format).
-- **Close** – `status: rejected` and a `## Reason` section with the date and the
-  reason in one or two sentences. The card stays, so the idea is not proposed again.
+- **Close** – reject the card as `.claude/rules/artifacts.md` («Task cards»)
+  defines it: `status: rejected` and a `## Reason` section.
 - **Merge** – one card keeps its slug and takes the content of the other; the other
-  gets `status: rejected` and `## Reason`: "merged into `<slug>`".
+  gets `status: rejected` and `## Reason` with the date: "merged into `<slug>`".
 - **Done** – delete the card. The commit that deletes it carries the trailer
   `Closes-Task: <slug>` (and `Milestone:` if the card had one), so
   `workflow.sh done` lists it. Name the trailers in the step 8 message.

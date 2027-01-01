@@ -25,11 +25,12 @@ repository ignores. Public engineering, private reasoning.
 
 ## Contribution profile
 
-The project is someone else's; its rules win over this workflow.
+The project is someone else's; its rules win over this workflow, as the list below
+says. The workflow files still stay out of `code/`, as «Devmeta profiles» says.
 
 - Read the upstream `CONTRIBUTING`, `README` and its own `CLAUDE.md` or `AGENTS.md`
   (Claude Code loads `code/CLAUDE.md` when it works with files there). Follow their
-  branch names, commit style, tests and pull request template.
+  branch names, commit style, tests, line length and pull request template.
 - Task branches start from `upstream/<UPSTREAM_BRANCH>`; every task ends with a pull
   request to `UPSTREAM_REPO` (`/close`, `MERGE_MODE=pr`).
 - No ADRs and no product file: decisions about the contribution are private notes

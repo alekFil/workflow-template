@@ -121,9 +121,9 @@ WT_SOURCE=~/projects/workflow-template bash ~/projects/workflow-template/scripts
 
 ## Update
 
-Run the same installer in a project that has the workflow. Since this version, the
-installer writes the install manifest `.claude/workflow-template/manifest`. With the
-manifest, the installer updates the workflow:
+Run the same installer in a project that has the workflow. The installer writes the
+install manifest `.claude/workflow-template/manifest`. With the manifest, the
+installer updates the workflow:
 
 ```bash
 .claude/scripts/workflow.sh update        # asks about your changed files

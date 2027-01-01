@@ -561,8 +561,8 @@ How the leader works:
 - The Runner runs in the background; the leader answers you meanwhile. While the Runner
   runs its checks, the leader runs no tests of its own: a loaded server breaks tests
   that measure time.
-- Tasks you approve as a batch go into one merge request at the end. Documents and
-  cards the leader writes along the way go into the same merge request.
+- Tasks you approve as a batch go into one pull request at the end. Documents and
+  cards the leader writes along the way go into the same pull request.
 - When a task needs your decision, the leader marks the card `waits:`, takes the next
   independent task and puts the question into its report. It does not stop the queue.
 - The leader tells your refusal from a refusal of the auto mode check.
@@ -583,9 +583,9 @@ then `tmux kill-session -t <project>`.
 ### Handoff after compaction
 
 A long leader session loses details when Claude Code compacts its context: your
-decisions, merge request numbers, the state of a batch. The leader keeps them in the
+decisions, pull request numbers, the state of a batch. The leader keeps them in the
 handoff file `.context/notes/handoff.md`. `.context/notes/` is not in git, so the file
-never goes into a merge request. The file holds the current state, not a log: after
+never goes into a pull request. The file holds the current state, not a log: after
 each task the leader rewrites it and removes what is closed.
 
 After a compaction and after `/clear` the hook `.claude/scripts/session-handoff.py`
