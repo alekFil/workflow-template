@@ -12,7 +12,7 @@ $ARGUMENTS
 
 Wraps the built-in `simplify` skill and applies project-specific rules from
 `.claude/rules/*.md`. Presents findings, then applies fixes only
-after per-item confirmation.
+after per-item confirmation (from `/go` – without it, step 4).
 
 Not a replacement for `simplify` – a coordinator that adds project rules on top.
 Not the same as `security-review` – that skill is separate and not invoked here.
@@ -28,7 +28,7 @@ All git commands run in the code repository: `git -C <CODE_DIR>`
 
 | Argument   | Scope                                                                                                                     |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------- |
-| (empty)    | `git diff $(git merge-base HEAD <integration branch>)..HEAD` – task branch vs branch point (`.claude/rules/branching.md`) |
+| (empty)    | `git diff $(git merge-base HEAD <integration branch>)` + untracked – vs branch point (`.claude/rules/branching.md`)       |
 | `<path>`   | `git diff -- <path>` – targeted file or directory                                                                         |
 | `--staged` | `git diff --staged` – only staged changes                                                                                 |
 | `--all`    | all tracked files (`git ls-files`), minus patterns in optional `.polishignore` – see step 1a                              |
@@ -109,6 +109,9 @@ For each item: apply / skip / discuss?
 
 Wait for per-item response. Accept batch responses ("apply 1,3,5" / "skip all
 simplify" / "apply all").
+
+Called from `/go`: do not wait. Apply every finding you would recommend, skip the
+rest, and list both in the report of step 6.
 
 ### 5. Apply confirmed fixes
 

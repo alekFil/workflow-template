@@ -88,8 +88,8 @@ Tell the owner the chosen path in one sentence. The owner can change it.
 6. **Ask the owner.** Show the statement of the request from the card, then the
    checks in plain words, grouped: what must appear, what must stay, what only a
    person can judge in the diff. Add what the second opinion found, the decisions of
-   step 1, and what the run does: pushes the branch, opens a pull request with
-   `MERGE_MODE=pr`, uses the subscription. End with the question.
+   step 1, and what the run does: in `MERGE_MODE=pr` pushes the branch and opens a
+   pull request, uses the subscription. End with the question.
    Without an explicit «yes» the runner does not start. The «yes» also confirms the
    statement of the request. A batch gets one «yes» for all its tasks and one pull
    request at the end, see «Batch».
@@ -109,8 +109,9 @@ Tell the owner the chosen path in one sentence. The owner can change it.
      card», «Not run», «Decided without you», ADR candidates and what remains for the
      owner. A deviation from the card is a question to the owner.
    - «Not run» holds a step of the chain or a required command of the project: do
-     not ask for a merge. Finish the step first: `/code-review` by a fresh agent,
-     `/polish`, the command of the project.
+     not ask for a merge. Run the command of the project on the task branch first.
+     A missing call of `/polish` or `/code-review` makes the run `incomplete`, not
+     `finished`; a missing `/check-plan` needs a new run of the agent.
    - Each flaky test of the report gets a card named after the test.
    - A risk without steps, expected and actual behaviour: check it yourself, or do
      not pass it on.
@@ -134,18 +135,18 @@ Tell the owner the chosen path in one sentence. The owner can change it.
    runner refuses a run whose agent changed them. Run the full project check
    (`RUNNER_CHECK`) in one run with the new tests inside it, not the new tests alone:
    a new test may break other tests of the suite. Then commit `test: keep the
-   acceptance of <slug>` with `Task: <slug>` and push the task branch: the pull
-   request updates. Uncommitted changes without a task go into the same push, each
-   change as a commit of its own (`.claude/rules/branching.md`, «No direct commits
-   in `pr`»). Two levels stay apart: the project check is fast and runs on
-   every task; the full `run/checks/` runs in a rehearsal before a rollout.
+   acceptance of <slug>` with `Task: <slug>`. In `MERGE_MODE=pr` push the task
+   branch: the pull request updates. Uncommitted changes without a task go into the
+   same push, each change as a commit of its own (`.claude/rules/branching.md`, «No
+   direct commits in `pr`»). Two levels stay apart: the project check is fast and
+   runs on every task; the full `run/checks/` runs in a rehearsal before a rollout.
 10. **Report.** Status, the pull request link, the decisions of the agent, your
     review, the kept checks, the use of the limits (`rate_limit`), the version the
     owner chose and the deferred cards, if the task grew. The new and changed tests
     of behaviour (the kept checks) go in plain words, one line per test: the owner
-    reads this list instead of the code of the tests. Ask for a merge only after a
-    green pipeline of the pull request that you saw yourself; if you cannot see the
-    pipeline, say so and do not ask for a merge. Then:
+    reads this list instead of the code of the tests. In `MERGE_MODE=pr` ask for a
+    merge only after a green pipeline of the pull request that you saw yourself; if
+    you cannot see the pipeline, say so and do not ask for a merge. Then:
     - `MERGE_MODE=pr`: start `.claude/scripts/workflow.sh watch-merge <branch>
       <target>` in the background. On `MERGED` run the command from `next` and report.
     - `MERGE_MODE=local`: the command in `next` merges the branch. Run it only after
@@ -158,12 +159,16 @@ limits» below.
 The runner keeps the work of a failed agent run itself: `attempt` of the result names
 the local branch `attempt/<slug>-<n>` and the file `attempt.diff`, if a hook of the
 owner refused the commit. Name them to the owner. Write what the attempt found into
-the card. Decide with the owner which of three paths goes next:
+the card. Within «Run limits» choose one of three paths yourself and name the choice
+to the owner; beyond the limits the owner chooses:
 
 - the attempt passes the acceptance (read the diff of the attempt against the
   script): deliver it without the agent,
   `runner.py <slug> --accept-only --base attempt/<slug>-<n>`. The runner commits the
-  closing commit itself. The run counts as an `--accept-only` run in «Run limits»;
+  closing commit itself. The run counts as an `--accept-only` run in «Run limits».
+  Deliver this way only an attempt whose `run.jsonl` shows the calls of `polish`
+  and `code-review` (`--accept-only` does not check them); otherwise run the agent
+  from it;
 - the attempt needs more work: a run of the agent from it,
   `runner.py <slug> --base attempt/<slug>-<n>`;
 - from scratch: a run of the agent from the integration branch.

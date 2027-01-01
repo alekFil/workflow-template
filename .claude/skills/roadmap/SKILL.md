@@ -29,14 +29,15 @@ the cards, drift from them and conflict between parallel branches.
 
 ### 1. Branch
 
-Grooming edits many cards at once. Edits go where task cards are committed outside
-a task: the integration branch with `CODE_DIR=.`, `main` of the context repository
-in devmeta profiles.
+Grooming edits many cards at once. The edits are changes without a task. Their
+place: in devmeta profiles – `main` of the context repository; otherwise with
+`MERGE_MODE=pr` – `.claude/rules/branching.md`, «No direct commits in `pr`»; with
+`MERGE_MODE=local` – the integration branch.
 
-- On a task branch (`feature/*`, `hotfix/*`, a card's `branch:`) – show the map
-  (steps 2–3) only and say that edits wait for the integration branch: a task branch
-  touches only its own card.
-- Otherwise – switch to the place above before step 6.
+- `MERGE_MODE=local` on a task branch (`feature/*`, `hotfix/*`, a card's `branch:`)
+  – show the map (steps 2–3) only and say that edits wait for the integration
+  branch: a task branch touches only its own card.
+- Otherwise – go to the place above before step 6.
 
 ### 2. Gather inputs
 

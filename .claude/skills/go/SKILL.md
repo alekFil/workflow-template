@@ -55,8 +55,8 @@ report which cards went without a discussion.
 
 ## Algorithm
 
-1. **Card.** Find the current task card. If there is none, create
-   `<TASKS_DIR>/<slug>.md` from the discussion.
+1. **Card.** Find the current task card. If there is none, create it from the
+   discussion as step 4 of `.claude/skills/task/SKILL.md` says, with `## Simplicity`.
 2. **Branch.** In the code repository, if not on the task branch of the card
    (`feature/<slug>`, `hotfix/<slug>` or the card's `branch:`) – create
    `feature/<slug>` from the integration branch (`.claude/rules/branching.md`).
@@ -104,7 +104,9 @@ Do not stop. Take the option you would recommend, record it in
 `### Changes along the way` of the card, and list it in the report under "Decided
 without you", so the owner can review it in the history. A decision that may deserve
 an ADR goes into the report as an ADR candidate – never write the ADR yourself
-(`.claude/rules/adr-discipline.md`).
+(`.claude/rules/adr-discipline.md`). A stop signal of `.claude/rules/simplicity.md` is
+such a fork: take the minimal change of the cause, and the rest goes into the report
+as proposed cards.
 
 ## Hard stops – `/go` does not lift these
 
@@ -118,8 +120,8 @@ Stop, describe the problem and options, wait for the owner:
 - failing tests or checks that cannot be fixed within the task. Never disable, skip
   or weaken a test or check to get through;
 - a rebase conflict in `/close`;
-- a step on a dev stand or another machine: `/go` writes the script by `/run-script`
-  and pushes the branch, the owner runs it;
+- a step on a dev stand or another machine: `/go` writes the script by `/run-script`,
+  pushes the branch in `MERGE_MODE=pr`, and the owner runs it;
 - an action that is destructive or hard to reverse outside the task branch.
 
 ## Time is not a reason
@@ -128,8 +130,8 @@ Stop, describe the problem and options, wait for the owner:
   required command of the project (`CLAUDE.md`: generation, migrations, linters) to
   save time. A previous run that hit the time limit changes nothing.
 - When time runs out, the run stops; a stop by the time limit is allowed, a skipped
-  step is not. You do not know how much time is left: commit early – the plan right
-  after `/check-plan`, the code after each finished step.
+  step is not. The runner keeps uncommitted work of a stopped run in its attempt
+  branch or `attempt.diff`, so the code is committed at step 7.
 - Never deviate from a requirement of the card and never weaken the threshold of
   your own test. A requirement you cannot meet, or one that contradicts the code,
   goes into the report under "Deviations from the card".

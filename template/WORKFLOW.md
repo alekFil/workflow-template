@@ -45,8 +45,9 @@ Also worth setting up early:
 
 ## Commands
 
-Type `/command` in the Claude Code prompt. Skills that change git state or decisions
-run only when you type them; the rest Claude may also start on a matching request.
+Type `/command` in the Claude Code prompt. Ten skills run only when you type them:
+`/architect`, `/close`, `/commit`, `/dev`, `/go`, `/next`, `/organize`, `/record`,
+`/roadmap`, `/summary`. Claude may also start the rest on a matching request.
 
 | Command          | Arguments                             | What happens                                                                                                                          |
 | ---------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
