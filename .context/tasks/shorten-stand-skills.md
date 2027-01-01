@@ -35,5 +35,8 @@ depends: instructions-audit-rest
 - Второе мнение: шаг 3 `rehearsal` ссылался на «step 5» скелета вместо раздела
   «5. Comparison rules»; указатель на Windows стоял в шаге 6 после шагов, которые он
   касается. Оба исправлены.
-- Решение по `/next` ждет владельца (вопрос 2027-01-01).
+- 2027-01-01: владелец решил убрать `/next` из обоих слоев. Его работу делают
+  `workflow.sh roadmap`, `/architect` и `/lead`; ссылки убраны из `WORKFLOW.md`,
+  `README.md`, `CONTRIBUTION.md`, `blueprint.md`, `skill-boundaries.md`, теста
+  `install-update.sh`. ADR – история, не меняются.
 
