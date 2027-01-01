@@ -1,6 +1,6 @@
 ---
 title: "Сократить run-script, rehearsal и roadmap"
-status: next
+status: in-progress
 priority: 5
 created: 2027-01-01
 depends: instructions-audit-rest
@@ -26,3 +26,14 @@ depends: instructions-audit-rest
 4. **Cheaper** – нет: длину текста меняет только правка текста.
 5. **Known limit** – поведение модели не меняется; проверка – чтение diff владельцем.
 6. **Cause** – скиллы пересказывали skeleton и правила вместо ссылки.
+
+### Changes along the way
+
+- `run-script` 1 725 → ~1 340, `rehearsal` 1 390 → ~1 120, `roadmap` 1 264 → 1 144
+  слов; блок Windows – в `skeleton/windows.md` (185 слов), модель читает его только
+  для цели на Windows.
+- Второе мнение: шаг 3 `rehearsal` ссылался на «step 5» скелета вместо раздела
+  «5. Comparison rules»; указатель на Windows стоял в шаге 6 после шагов, которые он
+  касается. Оба исправлены.
+- Решение по `/next` ждет владельца (вопрос 2027-01-01).
+
