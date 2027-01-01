@@ -15,6 +15,9 @@ belongs to one class:
 
 `.context/status.md` is not committed (`.gitignore`): `/report` regenerates it.
 
+Exception: `/summary` applies its edits of `.context/blueprint.md` without the
+agreement step (`.claude/rules/skill-boundaries.md`).
+
 ## Where things live
 
 - `<PRODUCT_FILE>` – what the product is and why: purpose, users, principles,

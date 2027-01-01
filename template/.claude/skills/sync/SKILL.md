@@ -60,6 +60,10 @@ repository – report: "No current status.md. First run: `/report`".
 - New recurring patterns worth capturing as a rule
 - Outdated instructions
 
+Proposals go into `.claude/rules/project-workflow.md`. The other rules belong to the
+template, and `update` replaces them (`CLAUDE.md`): name their mismatch as a note for
+the template.
+
 **CLAUDE.md:**
 
 - `Components` section: new or renamed top-level component; entry outdated relative
@@ -77,7 +81,7 @@ Concrete changes – not "needs updating", but exactly what to change:
 - Section 3.5: replace "{old text}" with "{new text}"
   Reason: implementation uses X, not Y
 
-### .claude/rules/new-git-check.md
+### .claude/rules/project-workflow.md
 - In step 2 replace path "checks/base.py" with "checks/_base.py"
   Reason: the actual file has a different name
 

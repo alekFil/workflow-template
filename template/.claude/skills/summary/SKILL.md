@@ -29,8 +29,10 @@ Settings – `.claude/workflow.conf`; classes of shared text –
    committed).
 3. **Sync.** Run steps 1–4 of `.claude/skills/sync/SKILL.md`. Instead of step 5
    ("wait for agreement") apply every proposal you would recommend for
-   `.context/blueprint.md`, task card statuses, `.claude/rules/*.md` and the
-   generated ADR index. Exceptions – list them in the report, do not apply:
+   `.context/blueprint.md`, task card statuses, `.claude/rules/project-workflow.md`
+   and the generated ADR index. An edit of another rule of the template goes into
+   the report: `update` replaces those files (`CLAUDE.md`). Exceptions – list them
+   in the report, do not apply:
    - `PRODUCT_FILE` and `CLAUDE.md` – curated by the owner;
    - ADR candidates – only the owner records ADRs (`/record`);
    - questions for the architect.

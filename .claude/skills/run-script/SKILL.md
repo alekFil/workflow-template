@@ -189,8 +189,10 @@ trap shutdown EXIT
 ### 7. Hand over
 
 - `bash -n run/run_<os>.sh` before committing.
-- Commit the script (`test:` or `chore:`) and push the branch only when the owner asked
-  to run it – the owner pulls from `origin`.
+- Do not commit yourself: offer «Commit by `/commit`?»
+  (`.claude/rules/skill-boundaries.md`, «An offer to commit»). After the commit, in
+  `MERGE_MODE=pr`, push the task branch: the owner pulls it from `origin`. Inside
+  `/go` the script goes into the commits of the task.
 - Tell the owner the exact command, roughly how long the run takes, and where the run
   stops for a decision, if anywhere.
 

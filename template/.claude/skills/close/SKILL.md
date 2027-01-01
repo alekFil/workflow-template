@@ -68,7 +68,8 @@ Exception in `MERGE_MODE=pr`: changes without a task (other cards, documents) go
 this pull request (`.claude/rules/branching.md`, «No direct commits in `pr`»). List
 them and offer to commit each change as a commit of its own. After the owner's «yes»
 commit them by `.claude/skills/commit/SKILL.md` and go on. After «no» – stop: the
-rebase of step 4 needs a clean working copy.
+rebase of step 4 needs a clean working copy. Inside `/go` do not ask: commit them the
+same way and name them in the report.
 
 If the project has `run/checks/` and the branch changes runtime behaviour (source
 code, migrations, image versions) without touching `run/checks/`, tell the owner which
@@ -132,9 +133,9 @@ git -C <CODE_DIR> branch -d <branch>
 ```
 
 Then delete the attempt branches of the task: the runner keeps the work of a failed
-run in `attempt/<slug>-<n>` (`template/WORKFLOW.md`, «Attempt»). An attempt is never
-merged, so `-D`. Only names `attempt/<slug>-<number>` match: `attempt/<slug>-bar-1`
-belongs to another task and stays.
+run in `attempt/<slug>-<n>`. An attempt is never merged, so `-D`. Only names
+`attempt/<slug>-<number>` match: `attempt/<slug>-bar-1` belongs to another task and
+stays.
 
 ```bash
 git -C <CODE_DIR> for-each-ref --format='%(refname)' refs/heads/attempt/ |
@@ -210,17 +211,17 @@ session is open.
 Contribution profile: do not start the watcher, an upstream review can take weeks. The
 owner repeats `/close` after the merge.
 
-Dev model, `hotfix/*` merged into `main` locally: rebase `dev` onto `main`, then
+Dev model, `hotfix/*` merged into `main` locally: merge `main` into `dev`, then
 delete the card on `dev` (with `CODE_DIR=.`), because the card was committed there:
 
 ```bash
-git checkout dev && git rebase main
+git checkout dev && git merge main
 git rm <TASKS_DIR>/<slug>.md
 git commit -m "chore: close task <slug>" -m "Closes-Task: <slug>"
 ```
 
-Rebasing `dev` is allowed here only in `MERGE_MODE=local` and only when `dev` is not
-pushed ahead of the remote; otherwise report the two commands to the owner.
+Never rebase `dev`: it rewrites history outside the task branch
+(`.claude/rules/branching.md`).
 
 ### 7. Pass 2 – finish after the merge
 
