@@ -105,7 +105,8 @@ GitHub or GitLab is taken from the address of `origin`; for a self-hosted server
 neutral domain set `HOSTING` in `.claude/workflow.conf`. Without `gh`, on GitHub you
 open the pull request by a link from Claude.
 
-With `pr`, Claude does not commit to `main` or `dev`: `/commit` creates a task branch.
+With `pr`, Claude does not commit to `main` or `dev`. A change without a task waits for
+the nearest pull request of the day and goes into it as a commit of its own.
 Claude never pushes `main`, `dev` or tags and never merges `dev` → `main`.
 
 ## Runner

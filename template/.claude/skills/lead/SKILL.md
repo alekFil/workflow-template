@@ -132,7 +132,9 @@ Tell the owner the chosen path in one sentence. The owner can change it.
    (`RUNNER_CHECK`) in one run with the new tests inside it, not the new tests alone:
    a new test may break other tests of the suite. Then commit `test: keep the
    acceptance of <slug>` with `Task: <slug>` and push the task branch: the pull
-   request updates. Two levels stay apart: the project check is fast and runs on
+   request updates. Uncommitted changes without a task go into the same push, each
+   change as a commit of its own (`.claude/rules/branching.md`, «No direct commits
+   in `pr`»). Two levels stay apart: the project check is fast and runs on
    every task; the full `run/checks/` runs in a rehearsal before a rollout.
 10. **Report.** Status, the pull request link, the decisions of the agent, your
     review, the kept checks, the use of the limits (`rate_limit`), the version the
@@ -287,9 +289,9 @@ owner agrees, as in step 10. Then delete the branch `feature/<slug>` of each acc
 task with `git branch -d`, and its attempts `attempt/<slug>-<n>` by the command of
 step 5 of `/close`.
 
-Your own work by hand during the queue (documents, cards) that blocks no task goes
-into one branch of its own and one pull request at the end of the day or of the
-batch, never a separate pull request in the middle of the queue: it moves the
+Your own work by hand during the queue (documents, cards) that blocks no task waits
+uncommitted and goes into the batch branch in step 5, each change as a commit of its
+own. Never a separate pull request in the middle of the queue: it moves the
 integration branch, and the task branches would need a rebase.
 
 ## Acceptance rules

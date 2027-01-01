@@ -51,9 +51,15 @@ With `MERGE_MODE=pr` never commit to `main` or `dev` of the code repository. Eve
 change reaches them through a pull request, also a change without a task card: new
 cards, documentation, a one-line fix.
 
-- A change without a card gets its own branch `feature/<slug>`, the slug names the
-  change: `feature/factory-cards`. `/commit` creates it when the current branch is
-  `main` or `dev`; `/close` opens the pull request and has no card to delete.
+- A change without a card waits uncommitted for the nearest pull request of the day
+  and goes into it as a commit of its own: one change, one commit. The nearest pull
+  request is a task branch before `/close` or the push of the kept checks in
+  `/lead`. With a rebase merge one commit is undone by one `git revert`, so a change
+  needs no pull request of its own.
+- When no pull request comes that day, or the owner asks for one now, the changes
+  get their own branch `feature/<slug>`, the slug names the change:
+  `feature/factory-cards`. `/commit` creates it when the current branch is `main`
+  or `dev`; `/close` opens the pull request and has no card to delete.
 - Exception: the first commit of a new repository, while `origin` has no integration
   branch yet.
 - The context repository of devmeta profiles is not affected: it has only `main`.
