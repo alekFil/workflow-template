@@ -16,9 +16,9 @@ $ARGUMENTS
 1. Run `.claude/scripts/workflow.sh tasks --all` and check that the task is not
    already open or rejected. If it was rejected – show the reason and ask.
 2. Pick a slug: short, lowercase `a-z0-9-`, unique in `TASKS_DIR`.
-3. Ask for the priority if the owner did not give one; default – after the last
-   open card.
-4. Write `<TASKS_DIR>/<slug>.md` with `status: next`, the title and a short
+3. Take the priority the owner gave; otherwise – after the last open card.
+4. Write `<TASKS_DIR>/<slug>.md` with `status: next`, `priority`, `created` (today),
+   the title and a short
    description: what and why. No plan – the plan comes from `/architect`. Add the
    roadmap fields (`milestone`, `depends`, `waits`, `blocks`) only when the owner
    named them or they follow from the request; otherwise `/roadmap` sets them.

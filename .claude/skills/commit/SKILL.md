@@ -119,15 +119,6 @@ cosmetic changes.
 Committed: {commit message}
 ```
 
-## Intermediate commits
-
-After creating or modifying files within a task, offer:
-
-> Created/updated `<path>`. Commit now or group at the end of the task?
-
-- **"now"** – commit immediately
-- **"group"** or silence – accumulate, commit in the final commit
-
 ## Constraints
 
 - Do not `git push` unless the branch rules allow it (`.claude/rules/branching.md`)

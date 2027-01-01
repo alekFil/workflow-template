@@ -294,7 +294,8 @@ batch is `feature/<batch-name>`.
 With `MERGE_MODE=local` the chain is the same, and nothing is pushed. In step 5 the
 steps of `/close` merge the batch branch into the target: run them only after the
 owner agrees, as in step 10. Then delete the branch `feature/<slug>` of each accepted
-task with `git branch -d`, and its attempts `attempt/<slug>-<n>` by the command of
+task with `git branch -D` when `git cherry <target> feature/<slug>` prints no line
+with `+`, and its attempts `attempt/<slug>-<n>` by the command of
 step 5 of `/close`.
 
 Your own work by hand during the queue (documents, cards) that blocks no task waits

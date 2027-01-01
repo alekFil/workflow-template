@@ -9,8 +9,8 @@ a workaround (a small change in the wrong place). Both are stopped here.
 Every card answers six questions in a `## Simplicity` section, one line each:
 
 1. **Case** – the real case the task solves: a date, a project, what broke. A
-   request of the owner with its date is a case. No case – tell the owner; `waits`
-   only by the owner's choice.
+   request of the owner with its date is a case. No case – tell the owner; by the
+   owner's choice the card gets `waits: a real case` and `blocks: nothing`.
 2. **Minimum** – the smallest version that solves the case. It is the default. Each
    addition beyond it names a case of its own.
 3. **Cost** – what the task adds: lines of code, commands, settings keys, files,

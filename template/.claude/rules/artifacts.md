@@ -11,7 +11,7 @@ belongs to one class:
 | ------------------ | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | Entity collections | ADRs, task cards, retros, discussions                                 | one file per entity; any index is generated                                                         |
 | Derived state      | `.context/status.md`, `<DECISIONS_DIR>/README.md`                     | generated only; on conflict regenerate, never merge by hand                                         |
-| Curated singletons | `<PRODUCT_FILE>`, `.context/blueprint.md`, `CLAUDE.md`, `WORKFLOW.md` | edited rarely and on purpose; the agent proposes edits and applies them only after the owner agrees |
+| Curated singletons | `<PRODUCT_FILE>`, `.context/blueprint.md`, `CLAUDE.md`                | edited rarely and on purpose; the agent proposes edits and applies them only after the owner agrees |
 
 `.context/status.md` is not committed (`.gitignore`): `/report` regenerates it.
 
@@ -66,13 +66,14 @@ What and why, in a few sentences.
   - `milestone` – the stage of the card: `v2`, `mvp`; a card without it has no
     milestone;
   - `depends` – slugs of cards that must close first, comma-separated;
-  - `waits` – an external event the card waits for: "the customer's answer";
+  - `waits` – an external event the card waits for: "the customer's answer", or
+    "a real case" for a card without a case (`.claude/rules/simplicity.md`);
   - `blocks` – what the wait holds: work, a run, a delivery, or "nothing"; set
     together with `waits`.
 
   The direction of each milestone (two or three lines) lives in `<PRODUCT_FILE>`,
-  section `## Milestones`. There is no roadmap file: the roadmap is generated from
-  cards.
+  section `## Milestones`, if the file has it. There is no roadmap file: the
+  roadmap is generated from cards.
 - `/architect` adds the `## Plan` section to the card and sets `in-progress`.
 - `/close` deletes the card of a finished task. The deleting commit carries the
   trailer `Closes-Task: <slug>`, so the history of done tasks is

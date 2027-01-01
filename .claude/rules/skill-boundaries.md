@@ -6,9 +6,8 @@ is allowed; executing it automatically is not.
 - **Allowed:** at the end of `/report`, print `Status updated → status.md`. At the
   end of `/sync`, print `Done. Commit? (/commit)`. These are text suggestions – the
   owner decides whether to invoke.
-- **Not allowed:** `/dev` proposing a commit message and asking for confirmation to
-  commit. `/architect` writing code alongside the plan. `/close` running `/commit`
-  on uncommitted changes automatically.
+- **Not allowed:** `/dev` committing by itself. `/architect` writing code alongside
+  the plan. `/close` running `/commit` on uncommitted changes automatically.
 
 Commit actions that are part of a skill's own algorithm (for example the `/close`
 step that cleans task-local artifacts) are internal mechanics, not cross-skill bleed.

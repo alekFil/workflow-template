@@ -11,9 +11,10 @@ Switch to **Architect mode** (`.claude/skills/architect/SKILL.md`).
 
 Arguments:
 
-- `head N` – show the first N open cards as a table (priority, slug, gist, milestone)
-  and recommend which one to take; cards with equal priority at the border are all
-  shown. Then go on with step 2.
+- `head N` – show the first N open cards as a table (priority, slug, gist, milestone;
+  the milestone – from `.claude/scripts/workflow.sh roadmap`) and recommend which
+  one to take; cards with equal priority at the border are all shown. Then go on
+  with step 2.
 - `slug` – open that card for discussion at once, skipping steps 1–3.
 - none – steps 1–4.
 

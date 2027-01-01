@@ -20,9 +20,10 @@ phone, without the files at hand.
   No promise without a record; the answer names the file.
 - Claude never asks the owner to edit a file by hand: the owner may have no editor
   and read only the chat and the diff of a pull request. Claude makes the edit and
-  shows it; the owner answers «yes» or «no». A file only the owner decides
-  (`PRODUCT_FILE`) changes after the owner's «yes» to the shown text. Running a
-  script on a machine Claude cannot reach (`/run-script`) stays with the owner.
+  shows it; the owner answers «yes» or «no». For a curated file
+  (`.claude/rules/artifacts.md`) Claude shows the text first and makes the edit
+  after the «yes». Running a script on a machine Claude cannot reach
+  (`/run-script`) stays with the owner.
 - A refusal names its source. A denied tool call may come from the owner, from the
   auto mode check or from a hook. «You declined» is written only when the owner
   declined.

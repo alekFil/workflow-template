@@ -117,7 +117,8 @@ which other cards it touches. Kinds:
 
 Disagree where the queue looks wrong – the owner asks for objections, not agreement.
 Check each card by `.claude/rules/simplicity.md`: a card without a case is a proposal
-to add `waits`, a card with a stop signal is a proposal to shrink it.
+to add `waits: a real case` and `blocks: nothing`, a card with a stop signal is a
+proposal to shrink it.
 
 ### 5. Discuss
 
