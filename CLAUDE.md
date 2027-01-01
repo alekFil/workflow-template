@@ -67,7 +67,8 @@ The owner switches modes with skills. Each skill holds its full instructions.
 
 - `/organize` – template improvements: `CLAUDE.md`, `CONTRIBUTION.md`, skills and
   rules of both layers
-- `/architect` – design of changes in template structure or skills, no edits
+- `/architect` – design of changes in template structure or skills; the plan goes
+  into the card, no other edits
 - `/dev` – implementation of the plan
 
 Lead session: with `LEAD=auto` in `.claude/workflow.conf`, when the owner asks in plain
