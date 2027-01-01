@@ -5,11 +5,6 @@ paths:
 
 # markdown-conventions
 
-Conventions for every `*.md` file in the repository. Violations create noise across
-the docs and make diffs unreadable.
-
-The rules:
-
 - List markers are `-` only – never `*` or `+`.
 - Code blocks always have a language tag – `python`, `bash`, `yaml`, `json`,
   `text` for plain text, `markdown` for markdown samples. A bare ` ``` ` opener
@@ -22,19 +17,6 @@ The rules:
   boundaries; a list item continues with an indent. Tables, code blocks and
   headings do not wrap. The rule applies to every new and edited paragraph; old
   text is wrapped when its paragraph is edited.
-
-## Anti-pattern
-
-- `* item` or `+ item` in a list
-- ` ``` ` opener with no language tag
-- Heading with no empty line above or below
-- `---` between two `###` subsections of the same `##`
-
-## Good pattern
-
-- `- item` uniformly across the file
-- ` ```bash `, ` ```text `, ` ```markdown ` – language tag always present
-- Every `#`, `##`, `###` heading surrounded by blank lines
 
 ## Judgment notes
 

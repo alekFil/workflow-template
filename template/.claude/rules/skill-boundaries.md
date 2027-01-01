@@ -1,13 +1,7 @@
 # skill-boundaries
 
-Each skill completes strictly within its own scope. Suggesting a next step in text
-is allowed; executing it automatically is not.
-
-- **Allowed:** at the end of `/report`, print `Status updated → status.md`. At the
-  end of `/sync`, print `Done. Commit? (/commit)`. These are text suggestions – the
-  owner decides whether to invoke.
-- **Not allowed:** `/dev` committing by itself. `/architect` writing code alongside
-  the plan. `/close` running `/commit` on uncommitted changes automatically.
+Each skill completes within its own scope. It may suggest the next step in text;
+it never runs it.
 
 Commit actions that are part of a skill's own algorithm (for example the `/close`
 step that cleans task-local artifacts) are internal mechanics, not cross-skill bleed.
@@ -41,5 +35,3 @@ git commands instead. The «yes» covers one offer; the next commit needs a new 
   start it; with `LEAD=manual` only the owner starts it. It starts
   the runner, commits and runs `/close` only after the owner's explicit «yes» to that
   task. The «yes» covers one task, or the tasks of a batch the owner named in it.
-
-Enforcement is soft: the rule lives in skill text and model discipline.

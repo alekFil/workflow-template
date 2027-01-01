@@ -1,10 +1,7 @@
 # reporting
 
-How Claude reports to the owner: in chat, in a final report of a skill, in a pull
-request description. The owner decides by the report and often reads it from a
-phone, without the files at hand.
-
-## Rules
+Reports to the owner: in chat, in a final report of a skill, in a pull request
+description. The owner may read a report from a phone, without the files at hand.
 
 - «Done», «recorded», «nothing else», «all» – only after a check in the same turn.
   The answer names what was checked: a file, a command and its output, a grep, a
@@ -31,15 +28,3 @@ phone, without the files at hand.
   summary. «Fails only because of another check» is written only with the proof: the
   line of the log or a probe that shows the dependency.
 
-## Anti-pattern
-
-- «Nothing else is unrecorded» from memory, without a sweep of the sources.
-- «I will follow these 3 rules from now on» with no file that holds them.
-- «The other checks failed only because they depend on this one. Everything works»
-  without the log lines.
-
-## Good pattern
-
-- «Recorded: the rule is in `.claude/rules/project-workflow.md`, section «Reports»;
-  `grep -n Reports .claude/rules/project-workflow.md` shows it.»
-- «12 checks failed: …» – the list of the 12 lines, then the cause of each.
