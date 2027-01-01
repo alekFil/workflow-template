@@ -5,8 +5,10 @@
 #   scripts/findings.sh <slug>   one card, before /close
 #
 # A finding is a top-level list item of the section "## Находки" or "## Findings".
-# It is marked when its text (continuation lines included) holds "→ <slug>",
-# "отклонено:" or "rejected:". Prints one line per unmarked finding and the count.
+# The item ends at a blank line, at the next item or at a heading. It is marked when
+# its text ends with "→ <slug>" (the slug may be in backticks; several slugs are
+# comma-separated), or holds "отклонено:" or "rejected:" anywhere, not in backticks.
+# Prints one line per unmarked finding, then "Findings: N, unmarked: M".
 # Exit code: 0 – no unmarked findings, 1 – some, 2 – usage error.
 set -euo pipefail
 
@@ -28,15 +30,21 @@ else
     files=("$TASKS"/*.md)
 fi
 
+total=0
 count=0
 for f in "${files[@]}"; do
     out=$(awk -v file="${f#"$ROOT"/}" '
         function flush() {
-            if (start && text !~ /→ *`?[a-z0-9-]+|отклонено:|rejected:/)
-                printf "%s:%d: %s\n", file, start, first
+            if (start) {
+                items++
+                sub(/[ \t]+$/, "", text)
+                if (text !~ /→ *`?[a-z0-9-]+`?( *, *`?[a-z0-9-]+`?)*$/ &&
+                    text !~ /(^|[^`])([Оо]тклонено|[Rr]ejected):/)
+                    printf "%s:%d: %s\n", file, start, first
+            }
             start = 0; text = ""
         }
-        /^[ \t]*```/ { fence = !fence }
+        /^[ \t]*```/ { fence = !fence; next }
         fence { next }
         /^## / {
             flush()
@@ -44,14 +52,20 @@ for f in "${files[@]}"; do
             next
         }
         !inside { next }
+        /^[ \t]*$/ { flush(); next }
+        /^#/ { flush(); next }
         /^(- |\* |[0-9]+\. )/ { flush(); start = NR; first = $0; text = $0; next }
         start { text = text " " $0 }
-        END { flush() }' "$f")
+        END { flush(); print "#items " items + 0 }' "$f")
+    n=${out##*#items }
+    total=$((total + n))
+    out=${out%"#items $n"}
+    out=${out%$'\n'}
     if [ -n "$out" ]; then
         echo "$out"
         count=$((count + $(printf '%s\n' "$out" | wc -l)))
     fi
 done
 
-echo "Unmarked findings: $count"
+echo "Findings: $total, unmarked: $count"
 [ "$count" -eq 0 ]
