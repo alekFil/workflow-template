@@ -1,7 +1,7 @@
 ---
 title: "Версия шаблона в проекте: коммит шаблона в манифесте"
 status: next
-priority: 2
+priority: 9
 milestone: template-base
 created: 2026-12-28
 ---

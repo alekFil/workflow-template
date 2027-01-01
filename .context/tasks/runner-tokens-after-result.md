@@ -1,7 +1,7 @@
 ---
 title: "Runner: токены работы после раннего итога"
 status: next
-priority: 1
+priority: 7
 created: 2026-12-26
 milestone: factory-remote
 ---

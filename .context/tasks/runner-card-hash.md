@@ -1,7 +1,7 @@
 ---
 title: "Runner: «да» владельца привязано к тексту карточки"
 status: next
-priority: 37
+priority: 5
 created: 2027-01-01
 milestone: factory-remote
 ---

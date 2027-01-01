@@ -1,7 +1,7 @@
 ---
 title: "Расход токенов в /retro: runner и лидер"
 status: next
-priority: 2
+priority: 8
 created: 2026-12-23
 milestone: factory-remote
 depends: runner-tokens-after-result

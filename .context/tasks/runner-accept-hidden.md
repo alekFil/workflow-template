@@ -1,7 +1,7 @@
 ---
 title: "Runner: скрипт приемки не лежит на диске во время прогона"
 status: next
-priority: 5
+priority: 16
 created: 2026-12-21
 milestone: factory-project
 ---

@@ -1,7 +1,7 @@
 ---
 title: "Лидер отдает задачу субагенту"
 status: next
-priority: 4
+priority: 15
 created: 2026-12-21
 milestone: factory-remote
 ---

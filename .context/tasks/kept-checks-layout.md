@@ -1,7 +1,7 @@
 ---
 title: "Сохраненные проверки шаблона в отдельной папке"
 status: next
-priority: 17
+priority: 27
 created: 2026-12-22
 milestone: factory-remote
 ---

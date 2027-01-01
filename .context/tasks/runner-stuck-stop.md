@@ -1,7 +1,7 @@
 ---
 title: "Runner: остановка агента, который повторяет ошибку"
 status: next
-priority: 38
+priority: 4
 created: 2027-01-01
 milestone: factory-remote
 ---
